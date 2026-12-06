@@ -1,0 +1,425 @@
+"""Project console snapshot tests using authored data and temporary checkouts."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+from observability.console_data import build_snapshot
+
+RUN_1B = "runs/posttrain-shared-1b"
+RUN_1C = "runs/posttrain-shared-1c"
+SMOKE = "runs/posttrain-smoke-1c/run/runs/posttrain-1c-sft"
+CONTROLLER = "runs/posttrain-controller/1b/mockpod123456"
+BINDING = "b" * 64
+CHECKPOINT = "c" * 64
+
+
+def _write(root: Path, name: str, data: str) -> Path:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data, encoding="utf-8")
+    return path
+
+
+def _json(root: Path, path: str, **data: object) -> Path:
+    return _write(root, path, json.dumps(data))
+
+
+def _by_id(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {row["id"]: row for row in rows}
+
+
+def test_empty_checkout(tmp_path: Path) -> None:
+    assert build_snapshot(tmp_path) == {
+        "runs": [],
+        "benchmarks": [],
+        "gates": [],
+        "artifacts": [],
+        "dataset": {},
+        "summary": {"runs": 0, "completed_runs": 0, "benchmark_records": 0, "artifact_records": 0},
+    }
+
+
+def test_rehearsal_compares_full_validation_at_equal_token_budgets(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "docs/rehearsal-runs.md",
+        """# Rehearsal
+## Measured results (2001-01-02)
+| Run A, end of stage 1 | stage tokens | LR | 2.0 / 1.5 | 3.0 / 2.0 |
+| Run A, end of stage 2 (final) | stage tokens | LR | 1.2 / 0.8 | 2.0 / 1.2 |
+| Run B, mixed (final) | stage tokens | LR | 1.1 / 0.7 | 2.1 / 1.3 |
+| Billed by Runpod (a receipt) | $0.08 | $0.09 |
+Compared with the cost estimate $0.10 per run.
+## Earlier numbers
+| Run B, mixed (final) | planned tokens | LR | 9.9 / 9.9 | 9.9 / 9.9 |
+""",
+    )
+    runs = _by_id(build_snapshot(tmp_path)["runs"])
+    assert set(runs) == {"run-a", "run-b"}
+    assert runs["run-a"]["metrics"]["validation/english/bpb"] == [
+        [1_000_000_000, 1.5],
+        [2_000_000_000, 0.8],
+    ]
+    assert runs["run-b"]["metrics"]["validation/python/bpb"] == [[2_000_000_000, 1.3]]
+    assert runs["run-a"]["metric_step_unit"] == "tokens"
+    assert runs["run-a"]["cost_usd"] == 0.08
+    assert runs["run-b"]["estimate_usd"] == 0.10
+
+
+def _one_b(tmp_path: Path) -> None:
+    record = {
+        "schema_version": 1,
+        "kind": "posttrain-run-report",
+        "run": "1b",
+        "binding_sha256": BINDING,
+        "pod_id": "mockpod123456",
+    }
+    _json(
+        tmp_path,
+        f"{RUN_1B}/artifacts/sft/record.json",
+        **record,
+        status="running",
+        config={"credentials": "PRIVATE CONFIG"},
+    )
+    _json(tmp_path, f"{CONTROLLER}/supervisor/final/report.json", **record, status="completed")
+    for timestamp, total in (("1000000000", 0.04), ("1000000001", 0.25), ("1000000002", 0.25)):
+        _json(
+            tmp_path,
+            f"{CONTROLLER}/billing-{timestamp}.json",
+            pod_id=record["pod_id"],
+            schema_version=1,
+            totals={"totalAmount": total},
+        )
+    _json(
+        tmp_path,
+        f"{RUN_1B}/artifacts/sft/sft.json",
+        planned_updates=4,
+        slots_per_second=29.8,
+        selected={"update": 4, "sha256": CHECKPOINT, "bytes": 128, "path": "PRIVATE PATH"},
+        quarters=[
+            {
+                "update": 4,
+                "dev_loss": 1.5,
+                "by_set": {"sft-code-dev": {"loss": 0.75}, "some/private/run-name": {"loss": 0.3}},
+            }
+        ],
+    )
+    _write(
+        tmp_path,
+        f"{RUN_1B}/artifacts/sft/updates.jsonl",
+        '{"update":1,"loss":2.5,"tokens":128,"prompt":"PRIVATE PROMPT"}\n'
+        '{"update":2,"loss":2.0,"z_loss":Infinity,"gradient_norm":true}\n'
+        '{"update":3,"loss":9007199254740992}\n{"update":',
+    )
+    _json(
+        tmp_path,
+        f"{RUN_1B}/artifacts/format-gate/gate.json",
+        passed=True,
+        rows=[{"input": "PRIVATE FORMAT SAMPLE"}],
+    )
+
+
+def test_run_1b_projects_only_allowlisted_fields(tmp_path: Path) -> None:
+    _one_b(tmp_path)
+    snapshot = build_snapshot(tmp_path)
+    run = _by_id(snapshot["runs"])["sft-1b"]
+    assert run["status"] == "completed"
+    assert run["cost_usd"] == 0.25
+    assert run["updates"] == 4
+    assert run["metrics"] == {
+        "loss": [[1, 2.5], [2, 2.0]],
+        "tokens": [[1, 128]],
+        "validation/dev/loss": [[4, 1.5]],
+        "validation/code/loss": [[4, 0.75]],
+    }
+    assert _by_id(snapshot["gates"])["sft-1b-format"]["status"] == "passed"
+    artifact = _by_id(snapshot["artifacts"])["sft-1b-weights"]
+    assert (artifact["status"], artifact["sha256"], artifact["bytes"]) == (
+        "produced",
+        "c" * 12,
+        128,
+    )
+    serialized = json.dumps(snapshot, allow_nan=False)
+    assert all(item not in serialized for item in ("PRIVATE", "mockpod123456", BINDING, CHECKPOINT))
+
+
+def test_run_1b_requires_matching_final_receipt_and_billing(tmp_path: Path) -> None:
+    _one_b(tmp_path)
+    _json(
+        tmp_path,
+        f"{CONTROLLER}/billing-1000000002.json",
+        pod_id="mockpod123456",
+        schema_version=1,
+        totals={"totalAmount": 0.21},
+    )
+    run = _by_id(build_snapshot(tmp_path)["runs"])["sft-1b"]
+    assert run["status"] == "completed"
+    assert "cost_usd" not in run
+    _json(
+        tmp_path,
+        f"{CONTROLLER}/supervisor/final/report.json",
+        schema_version=1,
+        kind="posttrain-run-report",
+        run="1b",
+        status="completed",
+        pod_id="mockpod123456",
+        binding_sha256="d" * 64,
+    )
+    run = _by_id(build_snapshot(tmp_path)["runs"])["sft-1b"]
+    assert run["status"] == "recorded"
+    assert "cost_usd" not in run
+
+
+def test_run_1c_staging_and_cpu_smoke_have_distinct_evidence(tmp_path: Path) -> None:
+    _json(
+        tmp_path,
+        f"{RUN_1C}/rehearsal-a40-s-post-1c-launch.json",
+        schema_version=1,
+        kind="posttrain-run-specification",
+        run="1c",
+        sft={"train_rows": 7, "planned_updates": 3},
+        limits={"gate_estimate_usd": 0.1},
+        inputs={"sft-train": {"size_bytes": 64, "sha256": CHECKPOINT}},
+    )
+    _json(
+        tmp_path,
+        f"{RUN_1C}/stage-receipt.json",
+        binding_sha256=BINDING,
+        created_at="2002-01-01T03:02:01Z",
+    )
+    _json(
+        tmp_path,
+        f"{RUN_1C}/r2-roundtrip-receipt.json",
+        schema_version=1,
+        kind="posttrain-input-fetch",
+        run="1c",
+        binding_sha256=BINDING,
+        inputs=[
+            {"name": "sft-train", "size_bytes": 64, "sha256": CHECKPOINT},
+        ],
+    )
+    _json(
+        tmp_path,
+        f"{RUN_1C}/image-check-advance-20261116.json",
+        kind="posttrain-image-check",
+        status="passed",
+    )
+    _json(
+        tmp_path,
+        "runs/agent-sft1-20261115/mix-v3/mix-record.json",
+        mix_sha256=CHECKPOINT,
+        agent={"rows": 4, "loss_tokens": 200},
+        replay={"rows": 3, "loss_tokens": 180},
+    )
+    _json(tmp_path, f"{SMOKE}/record.json", status="completed")
+    _write(
+        tmp_path,
+        f"{SMOKE}/events-rank0.jsonl",
+        '{"event":"metrics","fields":{"step":1,"metrics":{"loss":8.0,"validation/company/secretname":2.0,"validation/project-id/loss":7.0}}}\n',
+    )
+    _write(
+        tmp_path,
+        f"{SMOKE}/events-rank1.jsonl",
+        '{"event":"metrics","fields":{"step":2,"metrics":{"loss":99}}}\n',
+    )
+    snapshot = build_snapshot(tmp_path)
+    runs = _by_id(snapshot["runs"])
+    assert runs["sft-1c"]["status"] == "staged"
+    assert runs["sft-1c"]["metrics"] == {}
+    assert runs["sft-1c"]["estimate_usd"] == 0.1
+    assert "cost_usd" not in runs["sft-1c"]
+    assert runs["sft-1c-smoke"]["stage"] == "smoke"
+    assert runs["sft-1c-smoke"]["metrics"] == {"loss": [[1.0, 8.0]]}
+    assert snapshot["artifacts"][0]["status"] == "staged"
+    assert len(snapshot["artifacts"]) == 1
+    assert snapshot["dataset"]["rows"] == 7
+    assert snapshot["dataset"]["replay_loss_tokens"] == 180
+    assert "pool-test" not in json.dumps(snapshot)
+
+
+def test_run_1c_completion_requires_the_matching_controller_report(tmp_path: Path) -> None:
+    _json(
+        tmp_path,
+        f"{RUN_1C}/rehearsal-a40-s-post-1c-launch.json",
+        schema_version=1,
+        kind="posttrain-run-specification",
+        run="1c",
+        sft={"planned_updates": 3},
+    )
+    record = {
+        "schema_version": 1,
+        "kind": "posttrain-run-report",
+        "run": "1c",
+        "pod_id": "mockpod123456",
+        "binding_sha256": BINDING,
+    }
+    _json(tmp_path, f"{RUN_1C}/artifacts/sft/record.json", **record, status="running")
+    snapshot = build_snapshot(tmp_path)
+    assert _by_id(snapshot["runs"])["sft-1c"]["status"] == "planned"
+    assert snapshot["artifacts"] == []
+    _json(
+        tmp_path,
+        "runs/posttrain-controller/1c/mockpod123456/supervisor/final/report.json",
+        **record,
+        status="completed",
+        sft={
+            "selected": {"sha256": CHECKPOINT, "bytes": 333, "update": 3},
+            "quarters": [{"update": 3, "dev_loss": 1.0}],
+        },
+    )
+    snapshot = build_snapshot(tmp_path)
+    run = _by_id(snapshot["runs"])["sft-1c"]
+    assert run["status"] == "completed"
+    assert run["metrics"] == {"validation/dev/loss": [[3, 1.0]]}
+    assert _by_id(snapshot["artifacts"])["sft-1c-weights"]["status"] == "produced"
+
+
+def test_counts_are_limited_to_named_evidence_and_valid_numbers(tmp_path: Path) -> None:
+    _json(
+        tmp_path,
+        "runs/pilot1-20261115/stages/report/report.json",
+        format="pilot-report-v1",
+        P_combined_pool=13,
+        floor=42,
+        name="PRIVATE PILOT",
+    )
+    _json(
+        tmp_path,
+        "runs/agent-dev-20261116-e0-C-e2/scorecard.json",
+        schema="agent-dev-scorecard-v1",
+        groups={
+            "model/single": {"all": {"solved": 0, "scored": 12}},
+            "model/repair-3": {"all": {"solved": 15, "scored": 12}},
+        },
+        instances=[{"prompt": "PRIVATE INSTANCE"}],
+    )
+    _json(
+        tmp_path,
+        "runs/agent-dev-20261115-r4-C/scorecard.json",
+        schema="agent-dev-scorecard-v1",
+        groups={"model/single": {"all": {"solved": 1, "scored": 12}}},
+    )
+    suite = "runs/posttrain-shared/benchmarks-results/eval-base-humaneval-greedy"
+    _json(
+        tmp_path,
+        f"{suite}/benchmark-humaneval-{'a' * 64}.json",
+        kind="benchmark-results",
+        suite="humaneval",
+        status="completed",
+        summary={"passed_attempts": 3, "tasks": 25, "attempts": 25},
+        attempts=[{"completion": "PRIVATE COMPLETION"}],
+    )
+    _json(
+        tmp_path,
+        f"{suite}/unrelated.json",
+        payload="PRIVATE UNRELATED",
+    )
+    snapshot = build_snapshot(tmp_path)
+    assert _by_id(snapshot["gates"])["rl-admission"]["counts"] == {
+        "eligible": 13,
+        "floor": 42,
+        "shortfall": 29,
+    }
+    assert _by_id(snapshot["gates"])["rl-admission"]["status"] == "blocked"
+    rows = _by_id(snapshot["benchmarks"])
+    assert rows["agent-e0-single"]["counts"] == {"passed": 0, "total": 12}
+    assert rows["agent-e0-single"]["split"] == "D06–D10"
+    assert rows["agent-r4-c-single"]["counts"] == {"passed": 1, "total": 12}
+    assert rows["agent-r4-c-single"]["split"] == "D01–D05"
+    assert rows["run-b-humaneval"]["counts"] == {"passed": 3, "total": 25}
+    assert "agent-e0-repair-3" not in rows
+    assert "PRIVATE" not in json.dumps(snapshot)
+
+
+def test_symlinked_paths_and_unlisted_logs_are_ignored(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    outside = tmp_path / "outside"
+    checkout.mkdir()
+    _one_b(outside)
+    (checkout / "runs").symlink_to(outside / "runs", target_is_directory=True)
+    assert build_snapshot(checkout)["runs"] == []
+    (checkout / "runs").unlink()
+    _json(checkout, "runs/unlisted/record.json", status="completed")
+    _json(checkout, f"{SMOKE}/record.json", status="completed")
+    event = '{"event":"metrics","fields":{"step":1,"metrics":{"loss":2.0}}}\n'
+    target = _write(outside, "outside-events.jsonl", event)
+    path = checkout / SMOKE / "events-rank0.jsonl"
+    path.symlink_to(target)
+    _write(checkout, f"{SMOKE}/events.jsonl", event.replace("2.0", "3.0"))
+    runs = _by_id(build_snapshot(checkout)["runs"])
+    assert set(runs) == {"sft-1c-smoke"}
+    assert runs["sft-1c-smoke"]["metrics"] == {"loss": [[1.0, 3.0]]}
+    (checkout / "docs").symlink_to(outside, target_is_directory=True)
+    assert set(_by_id(build_snapshot(checkout)["runs"])) == {"sft-1c-smoke"}
+
+
+def test_standard_event_logs_join_native_explorer_without_arbitrary_keys(tmp_path: Path) -> None:
+    _json(
+        tmp_path, "runs/train-fixture/record.json", status="running", seed=7, credentials="PRIVATE"
+    )
+    _write(
+        tmp_path,
+        "runs/train-fixture/events-rank0.jsonl",
+        '{"event":"metrics","fields":{"step":15,"metrics":{"loss":1.2,"validation/other/id":7}}}\n',
+    )
+    _write(
+        tmp_path,
+        "runs/train-fixture/events-rank1.jsonl",
+        '{"event":"metrics","fields":{"step":15,"metrics":{"loss":9}}}\n',
+    )
+    snapshot = build_snapshot(tmp_path)
+    run = _by_id(snapshot["runs"])["event/train-fixture"]
+    assert run["metric_step_unit"] == "steps"
+    assert run["status"] == "running"
+    assert run["seed"] == 7
+    assert run["metrics"] == {"loss": [[15, 1.2]]}
+    assert "PRIVATE" not in json.dumps(snapshot)
+
+
+def test_run_settings_and_agent_funnel_expose_safe_named_scalars(tmp_path: Path) -> None:
+    _json(
+        tmp_path,
+        f"{RUN_1C}/rehearsal-a40-s-post-1c-launch.json",
+        schema_version=1,
+        kind="posttrain-run-specification",
+        run="1c",
+        sft={
+            "learning_rate": 0.001,
+            "batch_size": 4,
+            "compile": False,
+            "precision": "bfloat16",
+            "schedule": "private-training-data",
+            "seed": True,
+            "password": "PRIVATE",
+        },
+    )
+    group = {
+        "scored": 10,
+        "solved": 2,
+        "funnel": {
+            "per_instance": {
+                "instances": 10,
+                "parseable": 7,
+                "solved": 2,
+                "public_passed": 11,
+                "other": 4,
+            }
+        },
+    }
+    _json(
+        tmp_path,
+        "runs/agent-dev-20261116-e0-C-e2/scorecard.json",
+        schema="agent-dev-scorecard-v1",
+        groups={"model/repair-3": {"all": group}},
+    )
+    snapshot = build_snapshot(tmp_path)
+    assert _by_id(snapshot["runs"])["sft-1c"]["settings"] == {
+        "batch_size": 4,
+        "compile": False,
+        "learning_rate": 0.001,
+        "precision": "bfloat16",
+    }
+    row = _by_id(snapshot["benchmarks"])["agent-e0-repair-3"]
+    assert row["funnel"] == {"instances": 10, "parseable": 7, "solved": 2}
+    assert "PRIVATE" not in json.dumps(snapshot)

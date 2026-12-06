@@ -1,0 +1,568 @@
+.architecture-view {
+  --arch-surface: var(--surface, #151922);
+  --arch-surface-2: var(--surface-2, #1b202b);
+  --arch-line: var(--line, #2a303e);
+  --arch-text: var(--text, #edf0f7);
+  --arch-muted: var(--muted, #a4adbd);
+  --arch-accent: var(--accent, #62e5c3);
+  --arch-purple: var(--purple, #9e9bff);
+  --arch-mono: var(--mono, "SFMono-Regular", Consolas, monospace);
+
+  color: var(--arch-text);
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.architecture-view h1,
+.architecture-view h2,
+.architecture-view h3,
+.architecture-view p {
+  margin: 0;
+}
+
+.architecture-view p {
+  color: var(--arch-muted);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.architecture-view h2 {
+  font-size: 1.08rem;
+  line-height: 1.35;
+}
+
+.architecture-view h3 {
+  font-size: 0.94rem;
+  line-height: 1.4;
+}
+
+.architecture-view code {
+  font-family: var(--arch-mono);
+}
+
+.architecture-view svg {
+  display: block;
+  flex: none;
+  height: 1em;
+  width: 1em;
+}
+
+.architecture-header,
+.architecture-section-heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  justify-content: space-between;
+}
+
+.architecture-header {
+  align-items: end;
+  margin-bottom: 3px;
+}
+
+.architecture-header h1 {
+  font-size: clamp(2rem, 4.1vw, 2.7rem);
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+
+.architecture-card {
+  background: var(--arch-surface);
+  border: 1px solid var(--arch-line);
+  border-radius: 14px;
+  min-width: 0;
+  padding: 20px;
+}
+
+.architecture-section-heading {
+  margin-bottom: 16px;
+}
+
+.architecture-section-heading > span {
+  color: var(--arch-muted);
+  font-family: var(--arch-mono);
+  font-size: 0.75rem;
+}
+
+.architecture-source {
+  align-items: center;
+  color: var(--arch-accent);
+  display: inline-flex;
+  font-size: 0.79rem;
+  font-weight: 650;
+  gap: 5px;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.architecture-source:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.architecture-view :focus-visible {
+  outline: 2px solid var(--arch-accent);
+  outline-offset: 3px;
+}
+
+.architecture-flow {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.architecture-flow button {
+  align-items: center;
+  background: var(--arch-surface-2);
+  border: 1px solid var(--arch-line);
+  border-radius: 10px;
+  color: var(--arch-text);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 9px;
+  min-height: 66px;
+  min-width: 0;
+  padding: 10px;
+  position: relative;
+  text-align: left;
+}
+
+.architecture-flow button:hover,
+.architecture-flow button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--arch-accent) 9%, var(--arch-surface));
+  border-color: color-mix(in srgb, var(--arch-accent) 60%, var(--arch-line));
+}
+
+.architecture-icon-tile {
+  align-items: center;
+  background: color-mix(in srgb, var(--arch-purple) 11%, transparent);
+  border-radius: 7px;
+  color: var(--arch-purple);
+  display: grid;
+  flex: none;
+  font-size: 1.04rem;
+  height: 32px;
+  justify-items: center;
+  width: 32px;
+}
+
+.architecture-flow button[aria-selected="true"] .architecture-icon-tile {
+  background: color-mix(in srgb, var(--arch-accent) 13%, transparent);
+  color: var(--arch-accent);
+}
+
+.architecture-flow-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.architecture-flow-text strong {
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.architecture-flow-text code {
+  color: var(--arch-muted);
+  font-size: 0.66rem;
+  line-height: 1.35;
+}
+
+.architecture-flow-arrow {
+  color: var(--arch-muted);
+  font-size: 0.85rem;
+  position: absolute;
+  right: -20px;
+}
+
+.architecture-stage {
+  background: color-mix(in srgb, var(--arch-surface-2) 58%, var(--arch-surface));
+  border: 1px solid var(--arch-line);
+  border-radius: 10px;
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  margin-top: 13px;
+  padding: 16px;
+}
+
+.architecture-decoder-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.architecture-stage-details {
+  display: grid;
+  gap: 6px;
+  margin: 1px 0 3px;
+}
+
+.architecture-stage-details div {
+  display: grid;
+  gap: 4px 10px;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr);
+}
+
+.architecture-stage-details dt {
+  color: var(--arch-muted);
+  font-size: 0.77rem;
+}
+
+.architecture-stage-details dd {
+  color: var(--arch-text);
+  font-family: var(--arch-mono);
+  font-size: 0.72rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.architecture-view .architecture-shape-key {
+  font-size: 0.75rem;
+  margin-top: 10px;
+}
+
+.architecture-shape-key code {
+  color: var(--arch-text);
+}
+
+.architecture-shape-key span {
+  margin: 0 3px;
+}
+
+.architecture-visual {
+  align-content: center;
+  background: var(--arch-surface);
+  border: 1px solid var(--arch-line);
+  border-radius: 9px;
+  display: grid;
+  min-width: 0;
+  padding: 13px;
+}
+
+.architecture-visual-label {
+  color: var(--arch-muted);
+  font-size: 0.74rem;
+  font-weight: 650;
+  margin-bottom: 9px;
+}
+
+.architecture-block-branch,
+.architecture-token-row,
+.architecture-token-arrow,
+.architecture-projection {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.architecture-block-branch {
+  background: var(--arch-surface-2);
+  border: 1px solid var(--arch-line);
+  border-radius: 5px;
+  font-size: 0.72rem;
+  justify-content: space-between;
+  margin-top: 5px;
+  padding: 5px 7px;
+}
+
+.architecture-block-branch code,
+.architecture-projection-result code {
+  color: var(--arch-accent);
+}
+
+.architecture-block-branch span,
+.architecture-projection span {
+  color: var(--arch-muted);
+  font-family: var(--arch-mono);
+}
+
+.architecture-mask {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.architecture-mask-grid {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  grid-template-columns: repeat(5, 7px);
+}
+
+.architecture-mask-grid i {
+  background: var(--arch-line);
+  border-radius: 1px;
+  height: 7px;
+}
+
+.architecture-mask-grid .is-visible {
+  background: var(--arch-purple);
+}
+
+.architecture-mask strong,
+.architecture-mask span {
+  display: block;
+  font-size: 0.7rem;
+}
+
+.architecture-mask span {
+  color: var(--arch-muted);
+  margin-top: 2px;
+}
+
+.architecture-token-row > span,
+.architecture-projection code {
+  background: var(--arch-surface-2);
+  border: 1px solid var(--arch-line);
+  border-radius: 6px;
+  color: var(--arch-text);
+  font-family: var(--arch-mono);
+  font-size: 0.78rem;
+  padding: 5px 7px;
+}
+
+.architecture-token-row small {
+  color: var(--arch-muted);
+  font-size: 0.66rem;
+}
+
+.architecture-token-row > .architecture-token-merged,
+.architecture-projection-result code {
+  border-color: color-mix(in srgb, var(--arch-accent) 45%, var(--arch-line));
+  color: var(--arch-accent);
+}
+
+.architecture-token-arrow {
+  color: var(--arch-muted);
+  font-size: 0.72rem;
+  margin: 5px 0;
+}
+
+.architecture-token-arrow svg {
+  transform: rotate(90deg);
+}
+
+.architecture-projection {
+  font-size: 0.73rem;
+}
+
+.architecture-embedding-matrix {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+
+.architecture-embedding-matrix div {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(8, minmax(0, 17px));
+}
+
+.architecture-embedding-matrix i {
+  background: var(--arch-line);
+  border-radius: 2px;
+  height: 11px;
+}
+
+.architecture-embedding-matrix .architecture-embedding-selected i {
+  background: var(--arch-accent);
+}
+
+.architecture-embedding-visual code {
+  color: var(--arch-text);
+  font-size: 0.72rem;
+}
+
+.architecture-parameter-total strong {
+  color: var(--arch-text);
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+
+.architecture-view .architecture-parameter-bar {
+  border-radius: 4px;
+  height: 13px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.architecture-parameter-bar rect {
+  fill: var(--parameter-color);
+}
+
+.architecture-parameter-embedding { --parameter-color: var(--arch-accent); }
+.architecture-parameter-attention { --parameter-color: var(--arch-purple); }
+.architecture-parameter-mlp { --parameter-color: #5a8fdc; }
+.architecture-parameter-norms { --parameter-color: #e7bb76; }
+
+.architecture-parameter-grid,
+.architecture-training-grid {
+  display: grid;
+  gap: 12px 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 14px 0 0;
+}
+
+.architecture-parameter-grid > div,
+.architecture-training-grid li {
+  border-left: 1px solid var(--arch-line);
+  min-width: 0;
+  padding-left: 11px;
+}
+
+.architecture-parameter-grid dt {
+  align-items: baseline;
+  color: var(--arch-muted);
+  display: flex;
+  font-size: 0.77rem;
+  gap: 7px;
+}
+
+.architecture-parameter-grid dt i {
+  background: var(--parameter-color);
+  border-radius: 2px;
+  flex: none;
+  height: 8px;
+  width: 8px;
+}
+
+.architecture-parameter-grid dd {
+  display: grid;
+  gap: 3px;
+  margin: 5px 0 0 15px;
+}
+
+.architecture-parameter-grid dd strong {
+  font-family: var(--arch-mono);
+  font-size: 0.91rem;
+  font-weight: 650;
+}
+
+.architecture-parameter-grid dd code {
+  color: var(--arch-muted);
+  font-size: 0.72rem;
+}
+
+.architecture-view .architecture-parameter-note {
+  font-size: 0.77rem;
+  margin-top: 14px;
+}
+
+.architecture-training-grid {
+  list-style: none;
+  padding: 0;
+}
+
+.architecture-training-grid li {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.architecture-training-grid li p {
+  flex: auto;
+}
+
+.architecture-runtime-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.architecture-runtime-heading {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.architecture-runtime-grid .architecture-source {
+  margin-top: 9px;
+}
+
+@media (max-width: 1130px) {
+  .architecture-flow button {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .architecture-flow-arrow {
+    top: calc(50% - 7px);
+  }
+}
+
+@media (max-width: 800px) {
+  .architecture-flow,
+  .architecture-parameter-grid,
+  .architecture-training-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .architecture-flow {
+    gap: 8px 24px;
+  }
+
+  .architecture-flow button {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .architecture-flow-arrow {
+    top: auto;
+  }
+
+  .architecture-flow button:nth-child(2) .architecture-flow-arrow {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .architecture-stage,
+  .architecture-runtime-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .architecture-card {
+    padding: 15px;
+  }
+
+  .architecture-stage {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .architecture-flow button {
+    padding: 8px;
+  }
+
+  .architecture-icon-tile {
+    height: 27px;
+    width: 27px;
+  }
+}
+
+@media (max-width: 360px) {
+  .architecture-flow {
+    gap: 7px;
+  }
+
+  .architecture-flow-arrow,
+  .architecture-flow .architecture-icon-tile {
+    display: none;
+  }
+
+  .architecture-stage-details div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

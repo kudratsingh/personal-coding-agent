@@ -1,5 +1,44 @@
 # Coding agent offline observability
 
+## Local project console
+
+From the repository root, start the read-only console using Python 3.12:
+
+```sh
+python3 -m observability.console
+```
+
+Open [the local console](http://127.0.0.1:8765/) or follow the address printed by the server. The console listens on loopback. It includes the existing training metric explorer at `/legacy`. Press Ctrl+C to stop the server.
+
+The console reads the current directory by default. To run its code from a separate checkout and read local project status and run records from another checkout, pass that checkout's path using `--project-root`. Use `--port` to choose another port or pass `--port 0` to let the operating system choose one.
+
+```sh
+python3 -m observability.console --project-root /path/to/project-checkout --port 8765
+```
+
+### Reading the console
+
+- **Overview and experiments** show the recorded model size, pretraining comparison,
+  run states, planned or billed compute, safe recipe settings, and artifact references.
+- **Metrics** shows step or token series with run toggles, sample inspection, and
+  a CSV export for the current selection. SFT updates and standard rank-zero events
+  appear as separate sources. The A/B rehearsal chart shows published checkpoint
+  values when raw curves are unavailable.
+- **Architecture** explains tensor shapes, the tied embedding, parameter counts,
+  and the training, inference, and sandbox pipelines.
+- **Evaluation and data** show recorded denominators, the edit and repair funnels,
+  the agent mix by supervised loss tokens, and verified artifact digest prefixes.
+- **Observability** embeds the original dashboard and shows recorded readiness
+  and evaluation gates. Its step chart also includes compatible SFT update series.
+
+Use the refresh button to reread local records. The console shows missing measurements
+as unavailable and distinguishes staged runs, CPU smoke tests, and completed training.
+Snapshot JSON includes allowlisted metrics and metadata. Raw logs, task text, sealed
+inputs, environment files, credentials, and checkpoint bytes are outside its routes.
+The console has no launch controls and does not contact cloud services.
+
+## Offline HTML dashboard
+
 This first slice is a **read-only, offline** training and validation dashboard built from existing local `runs/<run_id>/record.json` and `events-rank0.jsonl` or `events.jsonl`. Nothing in this change touches the trainer, checkpointing, model, sandbox, RunPod monitoring or paid infrastructure.
 
 Run from the repository root:

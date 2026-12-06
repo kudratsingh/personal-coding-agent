@@ -27,6 +27,11 @@ The isolated HumanEval harness was also checked with a **third-party reference m
 
 Implementation, synthetic smoke runs and measured model capability are tracked separately in the [public status](docs/status.md). SFT/RL rehearsal results, full-suite acceptance, released weights and a hosted coding service are not claimed.
 
+## Research console
+
+Inspect training curves, run comparisons, model architecture, and evaluation results
+from local records. See the [local console quick start](observability/README.md).
+
 ## Run locally
 
 Install [uv](https://docs.astral.sh/uv/); the project pins its Python and dependencies.
