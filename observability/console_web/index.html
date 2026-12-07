@@ -16,15 +16,18 @@
   <a class="skip-link" href="#view">Skip to content</a>
   <div class="shell">
     <aside class="sidebar" id="sidebar" aria-label="Workspace sidebar">
-      <a href="#overview" class="brand" aria-label="Scratchcoder overview">
-        <span class="brand-mark">
-          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none">
-            <path d="M5 7.75 12 4l7 3.75L12 11.5 5 7.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-            <path d="m5 12 7 3.75L19 12M5 16.25 12 20l7-3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </span>
-        <span><strong>Scratchcoder</strong><small>Research console</small></span>
-      </a>
+      <div class="sidebar-brand">
+        <a href="#overview" class="brand" aria-label="Scratchcoder overview">
+          <span class="brand-mark">
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none">
+              <path d="M5 7.75 12 4l7 3.75L12 11.5 5 7.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              <path d="m5 12 7 3.75L19 12M5 16.25 12 20l7-3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span><strong>Scratchcoder</strong><small>Research console</small></span>
+        </a>
+        <button type="button" id="sidebar-close" class="icon-button mobile-menu" aria-label="Close navigation"></button>
+      </div>
       <section class="workspace-card" aria-label="Current workspace">
         <span class="workspace-icon" aria-hidden="true">S</span>
         <div><strong>Personal Coding Agent</strong><small>S · 135M parameters</small></div>
@@ -51,7 +54,7 @@
         <div class="loading-state" role="status">Reading workspace records…</div>
       </main>
     </div>
-    <button class="nav-scrim" id="nav-scrim" type="button" aria-label="Close navigation" hidden></button>
+    <div class="nav-scrim" id="nav-scrim" aria-hidden="true" hidden></div>
   </div>
   <dialog id="search-dialog" class="search-dialog" aria-label="Find a page, run, or metric">
     <div class="search-header"><span data-icon="search"></span><input id="global-query" autocomplete="off" placeholder="Search pages, runs, metrics…" aria-label="Search pages, runs, and metrics"><button type="button" class="icon-button" id="close-search" aria-label="Close search"></button></div>

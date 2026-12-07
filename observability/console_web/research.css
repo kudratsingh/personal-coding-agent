@@ -30,7 +30,7 @@
 .diagnostic-summary > div + div { border-left: 1px solid var(--line); }
 .diagnostic-summary dt, .budget-summary dt { color: var(--muted); font-size: .78rem; }
 .diagnostic-summary dd { margin: .35rem 0 .15rem; font: 650 clamp(1.13rem, 2vw, 1.53rem) var(--mono); overflow-wrap: anywhere; }
-.diagnostic-summary dd small, .diagnostic-summary p { color: var(--muted); font: .74rem var(--mono); }
+.diagnostic-summary dd small, .diagnostic-summary dd.sample-count { color: var(--muted); font: .74rem var(--mono); }
 .diagnostic-grid, .operations-grid { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .diagnostic-latest { white-space: nowrap; text-align: right; }
 .diagnostic-latest strong { display: block; color: var(--accent); font: 650 1.05rem var(--mono); }

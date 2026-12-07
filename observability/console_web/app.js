@@ -50,6 +50,10 @@ const refresh = document.querySelector("#refresh");
 const menu = document.querySelector("#menu-toggle");
 const sidebar = document.querySelector("#sidebar");
 const scrim = document.querySelector("#nav-scrim");
+const sidebarClose = document.querySelector("#sidebar-close");
+const workspace = document.querySelector(".workspace");
+const skipLink = document.querySelector(".skip-link");
+const mobileWidth = matchMedia("(max-width: 680px)");
 
 let snapshot = { runs: [], benchmarks: [], gates: [], artifacts: [], dataset: null };
 let lastRead = null;
@@ -92,6 +96,7 @@ function renderNav() {
     ${pages.map(([name, title, glyph]) => `<a class="nav-link" data-page="${name}" href="#${name}">${icon(glyph)}${title}</a>`).join("")}</div>`).join("");
   refresh.innerHTML = icon("refresh");
   menu.innerHTML = icon("menu");
+  sidebarClose.innerHTML = icon("close");
   document.querySelector("#close-search").innerHTML = icon("close");
   document.querySelectorAll("[data-icon]").forEach((entry) => { entry.innerHTML = icon(entry.dataset.icon); });
 }
@@ -652,7 +657,7 @@ function dataView() {
         <div class="card-head"><div><h2>Agent fine-tuning mix</h2><p>Rows and assistant loss tokens</p></div>
           ${mix?.rows != null ? `<span class="badge">${number(mix.rows, 0)} rows</span>` : ""}</div>
         ${mix ? `<dl class="run-info">${chips.map(([label, value]) => `<div><dt>${label}</dt><dd class="mono">${number(value, 0)}</dd></div>`).join("")}</dl>
-          ${Number.isFinite(ratio) ? `<div class="stat-band" aria-label="Assistant loss token composition">
+          ${Number.isFinite(ratio) ? `<div class="stat-band" aria-hidden="true">
             <span style="width:${ratio * 100}%;background:${COLORS[0]}"></span><span style="width:${(1 - ratio) * 100}%;background:${COLORS[1]}"></span></div>
             <ul class="plot-legend"><li><span class="legend-key"></span>Agent ${pct(ratio, 2)}</li><li><span class="legend-key" style="--swatch:${COLORS[1]}"></span>Replay ${pct(1 - ratio, 2)}</li></ul>` : ""}
           <p class="source-note">Source: ${esc(mix.source || "Local mix record")}</p>`
@@ -757,9 +762,15 @@ function render() {
 function showMenu(open) {
   sidebar.classList.toggle("open", open);
   menu.setAttribute("aria-expanded", String(open));
-  menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
   scrim.hidden = !open;
+  workspace.inert = open;
+  skipLink.inert = open;
   if (open) sidebar.querySelector('[aria-current]')?.focus();
+}
+
+function closeMenu() {
+  showMenu(false);
+  menu.focus();
 }
 
 function updateSearch() {
@@ -805,7 +816,7 @@ async function read() {
 
 renderNav();
 refresh.addEventListener("click", read);
-document.querySelector(".skip-link").addEventListener("click", (event) => { event.preventDefault(); view.focus(); });
+skipLink.addEventListener("click", (event) => { event.preventDefault(); view.focus(); });
 window.addEventListener("hashchange", () => {
   render();
   showMenu(false);
@@ -816,8 +827,13 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => chartRedraw?.(), 150);
 });
-menu.addEventListener("click", () => showMenu(!sidebar.classList.contains("open")));
-scrim.addEventListener("click", () => { showMenu(false); menu.focus(); });
+menu.addEventListener("click", () => showMenu(true));
+sidebarClose.addEventListener("click", closeMenu);
+sidebar.addEventListener("click", (event) => {
+  if (sidebar.classList.contains("open") && event.target.closest("a")) closeMenu();
+});
+scrim.addEventListener("click", closeMenu);
+mobileWidth.addEventListener("change", () => showMenu(false));
 document.querySelector("#close-search").addEventListener("click", () => dialog.close());
 dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
 globalQuery.addEventListener("input", updateSearch);
@@ -854,8 +870,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     searchDialog();
   } else if (event.key === "Escape" && sidebar.classList.contains("open")) {
-    showMenu(false);
-    menu.focus();
+    closeMenu();
   }
 });
 read();

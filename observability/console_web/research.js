@@ -50,7 +50,7 @@ export function diagnosticGrid(entry, limit) {
   ];
   const summary = totals.flatMap(([label, key, fraction, suffix]) => {
     const scalars = period(points(entry.metrics[key]), limit).map(([, value]) => value);
-    return scalars.length ? [`<div><dt>${label}</dt><dd>${metricValue(percentile(scalars, fraction))} <small>${suffix}</small></dd><p>${number(scalars.length, 0)} samples</p></div>`] : [];
+    return scalars.length ? [`<div><dt>${label}</dt><dd>${metricValue(percentile(scalars, fraction))} <small>${suffix}</small></dd><dd class="sample-count">${number(scalars.length, 0)} samples</dd></div>`] : [];
   }).join("");
   const html = `
     ${summary ? `<dl class="diagnostic-summary card">${summary}</dl>` : ""}

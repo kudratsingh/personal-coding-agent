@@ -29,6 +29,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .skip-link:focus { top: 1rem; }
 .shell { display: grid; grid-template-columns: var(--side-width) minmax(0, 1fr); min-height: 100vh; }
 .sidebar { align-self: start; display: flex; flex-direction: column; height: 100vh; height: 100dvh; position: sticky; top: 0; background: var(--sidebar); border-right: 1px solid var(--line); min-width: 0; overflow-y: auto; padding: 1.45rem 1rem 1rem; }
+.sidebar-brand { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
 .brand { display: flex; align-items: center; gap: .7rem; padding: 0 .24rem; width: fit-content; }
 .brand-mark { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; background: var(--accent-bg); color: var(--accent); border: 1px solid #2c574b; border-radius: 10px; flex-shrink: 0; }
 .brand strong { display: block; font-size: 1.025rem; letter-spacing: -.025em; }
