@@ -171,6 +171,58 @@ def test_run_1b_requires_matching_final_receipt_and_billing(tmp_path: Path) -> N
     assert "cost_usd" not in run
 
 
+def test_generation_probe_requires_matching_summary_and_rejects_private_fields(
+    tmp_path: Path,
+) -> None:
+    _one_b(tmp_path)
+    base = f"{RUN_1B}/artifacts/probe"
+    report = {
+        "passed": True,
+        "measured_tokens_per_second": {"128": 5400.0},
+        "minimum_tokens_per_second": {"128": 5000.0},
+    }
+    record = {
+        "schema_version": 1,
+        "kind": "posttrain-run-report",
+        "run": "1b",
+        "probe": report,
+        "device": "private device name",
+    }
+    observations = [
+        {
+            "batch_size": 128,
+            "tokens_per_second": 5400,
+            "peak_memory_kind": "cuda-max-allocated",
+            "peak_memory_bytes": 8000,
+            "prefill_seconds": 0.08,
+            "prompt_padding_fraction": 0.12,
+            "prompt": "private prompt",
+        }
+    ]
+    _json(tmp_path, f"{base}/record.json", **record)
+    _json(tmp_path, f"{base}/generation-benchmark.json", **report, results=observations)
+
+    run = _by_id(build_snapshot(tmp_path)["runs"])["sft-1b"]
+    assert run["probe"] == {
+        "passed": True,
+        "batches": [
+            {
+                "batch": 128,
+                "tokens_per_second": 5400,
+                "floor_tokens_per_second": 5000,
+                "peak_allocated_bytes": 8000,
+                "prefill_seconds": 0.08,
+                "prompt_padding_fraction": 0.12,
+            }
+        ],
+    }
+    assert "private" not in json.dumps(run["probe"])
+
+    observations[0]["tokens_per_second"] = 9000
+    _json(tmp_path, f"{base}/generation-benchmark.json", **report, results=observations)
+    assert "probe" not in _by_id(build_snapshot(tmp_path)["runs"])["sft-1b"]
+
+
 def test_run_1c_staging_and_cpu_smoke_have_distinct_evidence(tmp_path: Path) -> None:
     _json(
         tmp_path,
@@ -238,6 +290,93 @@ def test_run_1c_staging_and_cpu_smoke_have_distinct_evidence(tmp_path: Path) -> 
     assert "pool-test" not in json.dumps(snapshot)
 
 
+def test_run_1c_operations_projects_capacity_and_matched_budget(tmp_path: Path) -> None:
+    _json(
+        tmp_path,
+        f"{RUN_1C}/rehearsal-a40-s-post-1c-launch.json",
+        schema_version=1,
+        kind="posttrain-run-specification",
+        run="1c",
+        limits={"gate_estimate_usd": 0.12, "cost_limit_usd": 0.14},
+        sft={
+            "reference_slots_per_second": 1000,
+            "minimum_speed_fraction": 0.9,
+            "speed_check_updates": 50,
+        },
+    )
+    controller = "runs/posttrain-controller/1c"
+    receipt = {
+        "run": "1c",
+        "recorded_at": "2030-01-02T03:04:05-08:00",
+        "reason": "requested_secure_a40_unavailable",
+        "pod_id": None,
+        "http_status": 400,
+        "matching_pods_after_request": 0,
+        "new_request_requires_owner_go": True,
+        "body": "private response",
+    }
+    name = "create-disposition.json"
+    _json(tmp_path, f"{controller}/launch-1000000001/{name}", **receipt)
+    _json(
+        tmp_path,
+        f"{controller}/launch-1000000002/{name}",
+        **(receipt | {"matching_pods_after_request": False}),
+    )
+    _json(
+        tmp_path,
+        f"{controller}/launch-1000000003/{name}",
+        **(receipt | {"pod_id": "private-pod"}),
+    )
+    other = _json(tmp_path, f"unlisted/{name}", **receipt)
+    (tmp_path / controller / "launch-1000000004").symlink_to(other.parent, target_is_directory=True)
+    _json(tmp_path, f"{controller}/unlisted/{name}", **receipt)
+
+    feasibility_limits = {
+        "gate_estimate_usd": 0.12,
+        "limit_usd": 0.14,
+        "watchdog_cost_stop_usd": 0.13,
+        "wall_seconds": 1000,
+        "self_destruct_seconds": 960,
+    }
+    stages = {
+        stage: {"usd": 0.02, "seconds": 100}
+        for stage in ("setup", "probe", "sft", "format-gate", "eval-sft", "finalization")
+    }
+    report = {
+        "kind": "posttrain-feasibility",
+        "run": "1c",
+        "schema_version": 1,
+        "limits": feasibility_limits,
+        "scenarios": {"1x generation": {"stages": stages, "total_seconds": 600}},
+    }
+    path = f"{RUN_1C}/feasibility.json"
+    _json(tmp_path, path, **report)
+
+    entry = _by_id(build_snapshot(tmp_path)["runs"])["sft-1c"]
+    ops = entry["operations"]
+    assert entry["status"] == "planned"
+    assert "cost_usd" not in entry
+    assert ops["attempts"] == [
+        {
+            "at": "2030-01-02T11:04:05+00:00",
+            "status": "capacity-unavailable",
+            "requires_approval": True,
+        }
+    ]
+    budget = ops["budget"]
+    assert budget["estimated_usd"] == 0.12
+    assert budget["watchdog_usd"] == 0.13
+    assert budget["total_seconds"] == 600
+    assert len(budget["stages"]) == 6
+    assert budget["speed_floor_slots_per_second"] == 900
+    assert budget["speed_check_update"] == 50
+    assert "private response" not in json.dumps(ops)
+    assert "private-pod" not in json.dumps(ops)
+
+    _json(tmp_path, path, **(report | {"limits": feasibility_limits | {"limit_usd": 1}}))
+    assert _by_id(build_snapshot(tmp_path)["runs"])["sft-1c"]["operations"]["budget"] == {}
+
+
 def test_run_1c_completion_requires_the_matching_controller_report(tmp_path: Path) -> None:
     _json(
         tmp_path,
@@ -267,12 +406,23 @@ def test_run_1c_completion_requires_the_matching_controller_report(tmp_path: Pat
             "selected": {"sha256": CHECKPOINT, "bytes": 333, "update": 3},
             "quarters": [{"update": 3, "dev_loss": 1.0}],
         },
+        format_gate={"passed": True, "checkpoint_sha256": CHECKPOINT},
+        stages=[
+            {"name": "probe", "status": "completed", "seconds": 11},
+            {"name": "sft", "status": "completed", "seconds": 22},
+            {"name": "unlisted", "status": "completed", "seconds": 88},
+        ],
     )
     snapshot = build_snapshot(tmp_path)
     run = _by_id(snapshot["runs"])["sft-1c"]
     assert run["status"] == "completed"
     assert run["metrics"] == {"validation/dev/loss": [[3, 1.0]]}
     assert _by_id(snapshot["artifacts"])["sft-1c-weights"]["status"] == "produced"
+    assert _by_id(snapshot["gates"])["sft-1c-format"]["status"] == "passed"
+    assert run["operations"]["recorded_stages"] == [
+        {"label": "Probe", "seconds": 11},
+        {"label": "Fine-tuning", "seconds": 22},
+    ]
 
 
 def test_counts_are_limited_to_named_evidence_and_valid_numbers(tmp_path: Path) -> None:
@@ -397,6 +547,10 @@ def test_run_settings_and_agent_funnel_expose_safe_named_scalars(tmp_path: Path)
     group = {
         "scored": 10,
         "solved": 2,
+        "instances": 10,
+        "failure_classes": {"formatting": 5, "model_capability": 2, "PRIVATE": 1},
+        "generated_tokens": 255,
+        "sandbox_calls": 12,
         "funnel": {
             "per_instance": {
                 "instances": 10,
@@ -422,4 +576,9 @@ def test_run_settings_and_agent_funnel_expose_safe_named_scalars(tmp_path: Path)
     }
     row = _by_id(snapshot["benchmarks"])["agent-e0-repair-3"]
     assert row["funnel"] == {"instances": 10, "parseable": 7, "solved": 2}
+    assert row["diagnostics"] == {
+        "failure_classes": {"formatting": 5, "model_capability": 2},
+        "generated_tokens": 255,
+        "sandbox_calls": 12,
+    }
     assert "PRIVATE" not in json.dumps(snapshot)

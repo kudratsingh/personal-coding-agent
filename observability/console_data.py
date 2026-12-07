@@ -6,7 +6,7 @@ import json
 import math
 import re
 import stat
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,14 @@ FUNNEL_FIELDS = (
     "public_passed",
     "solved",
 )
+AGENT_FAILURE_CLASSES = (
+    "grading",
+    "tool_interface",
+    "context",
+    "formatting",
+    "action_selection",
+    "model_capability",
+)
 COUNT_SETTINGS = ("batch_size", "accumulation_steps", "sequence_length", "passes", "seed")
 SCALAR_SETTINGS = (
     "learning_rate",
@@ -64,6 +72,15 @@ ENUM_SETTINGS = {
 }
 MAX_EVENT_RUNS = 12
 MAX_EVENT_SAMPLES = 480
+LAUNCH_DIRECTORY = re.compile(r"launch-\d{10}")
+LAUNCH_STAGES = {
+    "setup": "Setup",
+    "probe": "Probe",
+    "sft": "Fine-tuning",
+    "format-gate": "Format gate",
+    "eval-sft": "Generate eval samples",
+    "finalization": "Finalization reserve",
+}
 
 
 def _object(value: object) -> dict[str, Any]:
@@ -96,6 +113,17 @@ def _date(value: object) -> str | None:
         try:
             return date.fromisoformat(value[:10]).isoformat()
         except ValueError:
+            pass
+    return None
+
+
+def _timestamp(value: object) -> str | None:
+    if isinstance(value, str) and len(value) <= 40:
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(UTC).isoformat(timespec="seconds")
+        except (OverflowError, ValueError):
             pass
     return None
 
@@ -430,6 +458,49 @@ def _event_log_runs(root: Path) -> list[dict[str, Any]]:
     return records
 
 
+def _generation_probe(root: Path, base: str, run: str) -> dict[str, Any]:
+    record = _record(root, f"{base}/artifacts/probe/record.json")
+    report = _record(root, f"{base}/artifacts/probe/generation-benchmark.json")
+    recorded_probe = _object(record.get("probe"))
+    measured = _object(report.get("measured_tokens_per_second"))
+    floors = _object(report.get("minimum_tokens_per_second"))
+    passed = report.get("passed")
+    if (
+        not _posttrain_record(record, run, "posttrain-run-report")
+        or type(passed) is not bool
+        or recorded_probe.get("passed") is not passed
+        or recorded_probe.get("measured_tokens_per_second") != measured
+        or recorded_probe.get("minimum_tokens_per_second") != floors
+    ):
+        return {}
+    results: dict[int, dict[str, Any]] = {}
+    for item in _array(report.get("results")):
+        row = _object(item)
+        batch = _count(row.get("batch_size"))
+        speed = _amount(row.get("tokens_per_second"))
+        if batch is None or batch not in (1, 64, 128, 256) or speed is None or batch in results:
+            return {}
+        if speed != _amount(measured.get(str(batch))):
+            return {}
+        projected: dict[str, Any] = {"batch": batch, "tokens_per_second": speed}
+        padding = _amount(row.get("prompt_padding_fraction"))
+        _add(
+            projected,
+            floor_tokens_per_second=_amount(floors.get(str(batch))),
+            prefill_seconds=_amount(row.get("prefill_seconds")),
+            peak_allocated_bytes=_count(row.get("peak_memory_bytes"))
+            if row.get("peak_memory_kind") == "cuda-max-allocated"
+            else None,
+            prompt_padding_fraction=padding if padding is not None and padding <= 1 else None,
+        )
+        results[batch] = projected
+    return (
+        {"passed": passed, "batches": [results[batch] for batch in sorted(results)]}
+        if results
+        else {}
+    )
+
+
 def _one_b(
     root: Path,
     artifacts: list[dict[str, Any]],
@@ -454,6 +525,8 @@ def _one_b(
         "SFT training and controller records",
     )
     run["metrics"] = _sft_metrics(root, RUN_1B, sft)
+    if probe := _generation_probe(root, RUN_1B, "1b"):
+        run["probe"] = probe
     if settings := _training_settings(_object(record.get("specification"))):
         run["settings"] = settings
     _add(
@@ -491,6 +564,89 @@ def _one_b(
             }
         )
     return run
+
+
+def _capacity_attempts(root: Path) -> list[dict[str, Any]]:
+    controller = _safe_path(root, "runs/posttrain-controller/1c", directory=True)
+    if controller is None:
+        return []
+    try:
+        directories = sorted(
+            (item for item in controller.iterdir() if LAUNCH_DIRECTORY.fullmatch(item.name)),
+            reverse=True,
+        )[:12]
+    except OSError:
+        return []
+    attempts = []
+    for directory in directories:
+        receipt = _record(
+            root, f"runs/posttrain-controller/1c/{directory.name}/create-disposition.json"
+        )
+        if (
+            receipt.get("run") != "1c"
+            or receipt.get("reason") != "requested_secure_a40_unavailable"
+            or receipt.get("pod_id", False) is not None
+            or _count(receipt.get("matching_pods_after_request")) != 0
+            or _count(receipt.get("http_status")) != 400
+            or not (recorded_at := _timestamp(receipt.get("recorded_at")))
+        ):
+            continue
+        attempts.append(
+            {
+                "at": recorded_at,
+                "status": "capacity-unavailable",
+                "requires_approval": receipt.get("new_request_requires_owner_go") is True,
+            }
+        )
+    return sorted(attempts, key=lambda item: item["at"], reverse=True)
+
+
+def _launch_budget(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
+    feasibility = _record(root, f"{RUN_1C}/feasibility.json")
+    expected = _object(spec.get("limits"))
+    limits = _object(feasibility.get("limits"))
+    cost = _amount(expected.get("cost_limit_usd"))
+    estimate = _amount(expected.get("gate_estimate_usd"))
+    if (
+        not _posttrain_record(feasibility, "1c", "posttrain-feasibility")
+        or cost is None
+        or estimate is None
+        or cost != _amount(limits.get("limit_usd"))
+        or estimate != _amount(limits.get("gate_estimate_usd"))
+    ):
+        return {}
+    budget: dict[str, Any] = {}
+    _add(
+        budget,
+        estimated_usd=estimate,
+        cost_stop_usd=cost,
+        watchdog_usd=_amount(limits.get("watchdog_cost_stop_usd")),
+        wall_seconds=_count(limits.get("wall_seconds")),
+        self_destruct_seconds=_count(limits.get("self_destruct_seconds")),
+    )
+    normal = _object(_object(feasibility.get("scenarios")).get("1x generation"))
+    parts = _object(normal.get("stages"))
+    stages: list[dict[str, Any]] = []
+    for key, label in LAUNCH_STAGES.items():
+        entry = _object(parts.get(key))
+        seconds, usd = _amount(entry.get("seconds")), _amount(entry.get("usd"))
+        if seconds is not None and usd is not None:
+            stages.append({"label": label, "seconds": seconds, "usd": usd})
+    if len(stages) == len(LAUNCH_STAGES):
+        elapsed = sum(stage["seconds"] for stage in stages)
+        if math.isclose(sum(stage["usd"] for stage in stages), estimate, abs_tol=0.005):
+            if math.isclose(elapsed, _amount(normal.get("total_seconds")) or -1, abs_tol=1):
+                budget.update(stages=stages, total_seconds=elapsed)
+    sft = _object(spec.get("sft"))
+    pace = _amount(sft.get("reference_slots_per_second"))
+    fraction = _amount(sft.get("minimum_speed_fraction"))
+    if pace and fraction is not None and 0 < fraction <= 1:
+        _add(
+            budget,
+            speed_floor_slots_per_second=pace * fraction,
+            speed_check_update=_count(sft.get("speed_check_updates")),
+        )
+    return budget
 
 
 def _one_c(
@@ -550,10 +706,48 @@ def _one_c(
     )
     if settings := _training_settings(spec):
         run["settings"] = settings
+    run["operations"] = {
+        "attempts": _capacity_attempts(root),
+        "budget": _launch_budget(root, spec),
+    }
     final_sft = _object(final.get("sft"))
     selected = _object(final_sft.get("selected"))
+    gate = _object(final.get("format_gate"))
+    passed = gate.get("passed")
+    checkpoint = selected.get("sha256")
+    if (
+        type(passed) is bool
+        and isinstance(checkpoint, str)
+        and SHA256.fullmatch(checkpoint) is not None
+        and gate.get("checkpoint_sha256") == checkpoint
+    ):
+        gates.append(
+            {
+                "id": "sft-1c-format",
+                "title": "SFT-1c output format",
+                "status": "passed" if passed else "failed",
+                "description": "Chat format and special-token checks on the selected weights.",
+                "source": "Final controller report",
+                "run_id": "sft-1c",
+            }
+        )
+    timings = []
+    for item in _array(final.get("stages")):
+        step = _object(item)
+        name = step.get("name")
+        if (
+            isinstance(name, str)
+            and name in ("probe", "sft", "format-gate", "eval-sft")
+            and step.get("status") == "completed"
+            and (seconds := _amount(step.get("seconds"))) is not None
+        ):
+            timings.append({"label": LAUNCH_STAGES[name], "seconds": seconds})
+    if timings:
+        run["operations"]["recorded_stages"] = timings
     if status in RUN_STATUS:
         run["metrics"] = _sft_metrics(root, RUN_1C, final_sft)
+    if probe := _generation_probe(root, RUN_1C, "1c"):
+        run["probe"] = probe
     _add(
         run,
         date=_date(final.get("ended_at") or stage.get("created_at")),
@@ -729,6 +923,25 @@ def _public_benchmarks(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _agent_diagnostics(group: dict[str, Any], counts: dict[str, int]) -> dict[str, Any]:
+    diagnostics: dict[str, Any] = {}
+    classes = _object(group.get("failure_classes"))
+    failures = {
+        key: value
+        for key in AGENT_FAILURE_CLASSES
+        if (value := _count(classes.get(key))) is not None
+    }
+    if failures and sum(failures.values()) <= counts["total"] - counts["passed"]:
+        diagnostics["failure_classes"] = failures
+    if _count(group.get("instances")) == counts["total"]:
+        _add(
+            diagnostics,
+            sandbox_calls=_count(group.get("sandbox_calls")),
+            generated_tokens=_count(group.get("generated_tokens")),
+        )
+    return diagnostics
+
+
 def _development_benchmarks(root: Path) -> list[dict[str, Any]]:
     rows = []
     baseline = _record(root, "runs/posttrain-shared/results/pool-dev-baseline.json")
@@ -797,6 +1010,8 @@ def _development_benchmarks(root: Path) -> list[dict[str, Any]]:
                     "sft-1b",
                 )
                 row.update(split=cases, condition=mode)
+                if diagnostics := _agent_diagnostics(group, counts):
+                    row["diagnostics"] = diagnostics
                 instances = _object(_object(group.get("funnel")).get("per_instance"))
                 if (total := _count(instances.get("instances"))) is not None and total:
                     funnel = {

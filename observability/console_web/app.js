@@ -1,4 +1,5 @@
 import { renderArchitecture } from "./architecture.js";
+import { agentBreakdown, budgetChart, diagnosticGrid, launchTime, probeChart, wilson } from "./research.js";
 import { COLORS, compact, esc, icon, lineChart, metricValue, miniLine, number, pct, points, usd, words } from "./visuals.js";
 
 const PROJECT = "https://github.com/kudratsingh/personal-coding-agent";
@@ -8,6 +9,7 @@ const NAV = [
     ["overview", "Overview", "grid"],
     ["experiments", "Experiments", "flask"],
     ["metrics", "Metrics", "activity"],
+    ["diagnostics", "Diagnostics", "cpu"],
   ]],
   ["Model", [
     ["architecture", "Architecture", "layers"],
@@ -54,6 +56,7 @@ let lastRead = null;
 const state = {
   runQuery: "", runStage: "", runStatus: "", sort: "recent",
   axis: null, metric: null, comparison: new Set(), evaluation: "all", funnelMode: "repair-3",
+  diagnosticRun: null, diagnosticWindow: 0,
 };
 const runs = () => snapshot.runs;
 const run = (id) => runs().find((entry) => entry.id === id);
@@ -76,7 +79,7 @@ function statusStyle(status) {
   const code = String(status ?? "").toLowerCase();
   if (["completed", "passed", "produced", "verified", "ready", "success"].includes(code)) return "good";
   if (["staged", "planned", "pending", "queued", "prepared"].includes(code)) return "pending";
-  if (["blocked", "failed", "stopped", "error", "failed gate"].includes(code)) return "issue";
+  if (["blocked", "failed", "stopped", "error", "failed gate", "capacity-unavailable"].includes(code)) return "issue";
   return code === "running" ? "active" : "";
 }
 
@@ -169,12 +172,22 @@ function overview() {
     values(run("run-b"), key).map(([step]) => step)
   )));
   const proposed = run("sft-1c");
+  const capacity = proposed?.operations?.attempts?.[0];
   const visibleGates = snapshot.gates.filter((gate) => gate.run_id === proposed?.id || gate.id === "rl-admission").slice(0, 4);
   const modelStatus = proposed ? badge(proposed.status) : badge("record unavailable");
   const lastExperiments = sortedRuns().slice(0, 5);
-  view.innerHTML = heading("Research overview", "Track the S model from pretraining through its first coding-agent experiments.",
-    linkButton("#experiments", "Browse experiments", "flask", "primary")
-  ) + `<section class="overview-stats" aria-label="Project statistics">
+  view.innerHTML = `<section class="console-intro"><div class="intro-copy">
+    <h1>Research overview</h1>
+    <p>Follow the S model from the mixed-pretraining checkpoint to code edits and repair on development cases.</p>
+    <div class="intro-actions">${linkButton("#experiments", "Browse experiments", "flask", "primary")}
+      ${linkButton("#diagnostics", "Training diagnostics", "activity", "plain")}</div>
+  </div><div class="intro-lineage" aria-label="Current experiment lineage">
+    <a href="#experiments/run-b"><span class="lineage-node"></span><div><strong>Mixed base</strong><small>Pretraining · 2B tokens</small></div></a>
+    <a href="#experiments/sft-1b"><span class="lineage-node"></span><div><strong>SFT-1b</strong><small>Code and language fine-tuning</small></div></a>
+    <a href="#observability"><span class="lineage-node next"></span><div><strong>SFT-1c</strong><small>${esc(
+      proposed?.status === "staged" && capacity ? "Staged · last request had no capacity" : proposed ? words(proposed.status) : "Status unavailable"
+    )}</small></div></a>
+  </div></section><section class="overview-stats" aria-label="Project statistics">
     ${stat("Model parameters", "135.3M", "S decoder · 12 layers", "cpu")}
     ${stat("Pretraining tokens", measuredTokens ? compact(measuredTokens) : "—", "Mixed base checkpoint", "database")}
     ${stat("Context window", "1,024", "Tokens per sequence", "layers")}
@@ -454,6 +467,48 @@ function countText(record) {
   return "—";
 }
 
+function diagnostics(id) {
+  const available = runs().filter((entry) => ["updates", "steps"].includes(metricUnit(entry))
+    && ["loss", "validation/dev/loss", "gradient_norm", "learning_rate", "tokens_per_second", "step_seconds"]
+      .some((key) => values(entry, key).length));
+  const entry = available.find((item) => item.id === id)
+    || available.find((item) => item.id === state.diagnosticRun)
+    || available.find((item) => item.stage !== "smoke")
+    || available[0];
+  const title = heading("Training diagnostics", "Inspect loss, optimizer behavior, and update timing for one recorded run.",
+    linkButton("#metrics", "Compare runs", "activity"));
+  if (!entry) {
+    view.innerHTML = title + `<section class="card panel">${placeholder(
+      "No update telemetry", "Training and smoke-test logs appear here when supported records are present."
+    )}</section>` + footer();
+    return;
+  }
+  state.diagnosticRun = entry.id;
+  const grid = diagnosticGrid(entry, state.diagnosticWindow);
+  view.innerHTML = title + `<div class="card diagnostic-controls">
+    <label class="control">Training run<select id="diagnostic-run">${selectionOptions(
+      available.map((item) => item.id), entry.id, (key) => run(key).title
+    )}</select></label>
+    <label class="control">Samples per metric<select id="diagnostic-window">${selectionOptions(
+      [0, 25, 100], state.diagnosticWindow, (value) => value ? `Last ${value} recorded values` : "All retained values"
+    )}</select></label>
+    ${linkButton(routeTo("experiments", entry.id), "Run details", "flask", "small plain")}
+  </div>${grid.html}<p class="source-note">${esc(entry.source)}. Panels use retained samples and their recorded units. Validation can be sampled at different updates from the training metrics.</p>${footer()}`;
+  chartRedraw = () => grid.draw(view);
+  chartRedraw();
+  document.querySelector("#diagnostic-run").addEventListener("change", (event) => {
+    state.diagnosticRun = event.currentTarget.value;
+    history.replaceState(null, "", routeTo("diagnostics", state.diagnosticRun));
+    diagnostics(state.diagnosticRun);
+    document.querySelector("#diagnostic-run").focus();
+  });
+  document.querySelector("#diagnostic-window").addEventListener("change", (event) => {
+    state.diagnosticWindow = Number(event.currentTarget.value);
+    diagnostics(entry.id);
+    document.querySelector("#diagnostic-window").focus();
+  });
+}
+
 function passRate(record) {
   const { passed, total } = record.counts ?? {};
   if (Number.isFinite(passed) && Number.isFinite(total) && total > 0) return passed / total;
@@ -474,21 +529,30 @@ function scoreRows(entries) {
       }).join("")}</tbody></table></div>`;
 }
 
-function benchmarkBars() {
-  const entries = snapshot.benchmarks.filter((record) => record.stage === "benchmark");
+function benchmarkIntervals() {
+  const entries = snapshot.benchmarks.filter((record) => (
+    record.stage === "benchmark" || record.id === "pool-dev-v2-greedy"
+  ) && record.counts?.total > 0 && Number.isFinite(record.counts.passed)).map((record) => ({
+    ...record,
+    rate: passRate(record),
+    limits: wilson(record.counts.passed, record.counts.total),
+  }));
+  if (!entries.length) return placeholder("No greedy scorecards", "Greedy verdicts with task counts appear here when saved locally.");
   const names = [...new Set(entries.map((record) => record.title))];
-  if (names.length === 0) return placeholder("No published-suite results", "Add recorded benchmark results to see the checkpoint comparison.");
-  const maxRate = Math.max(0.01, ...entries.map((r) => passRate(r)).filter(Number.isFinite));
-  const scale = Math.min(1, Math.max(0.05, Math.ceil(maxRate * 20) / 20));
-  return `<div class="bar-pairs">${names.map((name) => `<div class="bar-pair">
-    <div class="bar-pair-label">${esc(name)}</div>
-    ${entries.filter((record) => record.title === name).map((record, index) => {
-      const rate = passRate(record);
-      const width = Number.isFinite(rate) ? Math.min(100, Math.max(0, (rate / scale) * 100)) : 0;
+  const scale = Math.min(1, Math.max(0.1, Math.ceil(Math.max(...entries.map((record) => record.limits[1])) * 10) / 10));
+  const position = (value) => Math.min(100, 100 * value / scale);
+  return `<div class="interval-axis" aria-hidden="true"><span>0%</span><span>${pct(scale / 2, 0)}</span><span>${pct(scale, 0)}</span></div>
+    <div class="interval-groups">${names.map((name) => `<div class="interval-group">
+    <h3>${esc(name)}</h3>${entries.filter((record) => record.title === name).map((record) => {
+      const [low, high] = record.limits;
       const short = record.run_id === "run-b" ? "Base (B)" : run(record.run_id)?.title || record.run_id || "—";
-      return `<div class="bar-row"><span>${esc(short)}</span><div class="bar-track" aria-hidden="true">
-        <i style="width:${width}%;background:${COLORS[index % COLORS.length]}"></i></div><strong>${pct(rate, 2)}</strong></div>`;
-    }).join("")}</div>`).join("")}</div><p class="source-note">Bars show the passing share on a common 0–${pct(scale, 0)} scale. Exact task counts are below.</p>`;
+      return `<div class="interval-row"><span>${esc(short)}</span>
+        <div class="interval-rail" aria-hidden="true" style="--low:${position(low)}%;--high:${position(high)}%;--mean:${position(record.rate)}%">
+          <i></i><b></b></div>
+        <strong class="mono" title="95% Wilson interval ${pct(low, 2)}–${pct(high, 2)}">${pct(record.rate, 2)}
+          <span class="sr-only">, 95% Wilson interval ${pct(low, 2)} to ${pct(high, 2)}</span></strong>
+      </div>`;
+    }).join("")}</div>`).join("")}</div><p class="source-note">Dots show measured pass rates and lines show 95% Wilson intervals. Each interval describes its own scorecard.</p>`;
 }
 
 const FUNNEL = [
@@ -533,8 +597,8 @@ function evaluation() {
   view.innerHTML = heading("Evaluation", "Inspect functional correctness across published benchmarks, the development pool, and repository-editing cases.") + `
     <div class="row-grid">
       <section class="card panel">
-        <div class="card-head"><div><h2>Published coding benchmarks</h2><p>Greedy pass rate by checkpoint</p></div>${icon("target")}</div>
-        ${benchmarkBars()}
+        <div class="card-head"><div><h2>Greedy coding scores</h2><p>Pass rates and uncertainty by checkpoint</p></div>${icon("target")}</div>
+        ${benchmarkIntervals()}
       </section>
       <section class="card panel">
         <div class="card-head"><div><h2>Agent development baseline</h2><p>SFT-1b · frozen edit and repair cases</p></div></div>
@@ -552,6 +616,7 @@ function evaluation() {
         <button type="button" class="segment" data-funnel="${key}" aria-pressed="${key === state.funnelMode}">${key === "single" ? "Single attempt" : "Repair-3"}</button>`).join("")}</div></div>
       ${evaluationFunnel()}
       <p class="source-note">Each value counts attempts that reached the stage at least once. Repeated model turns within an attempt count toward the same denominator.</p>
+      ${agentBreakdown(agent.filter((entry) => entry.condition === state.funnelMode))}
     </section>
     <section class="card panel">
       <div class="card-head"><div><h2>Scorecards</h2><p>Recorded denominators and protocols</p></div></div>
@@ -620,29 +685,49 @@ function dataView() {
 }
 
 function observability() {
-  const active = runs().filter((entry) => entry.status === "running");
-  const files = runs().filter((entry) => metricKeys([entry]).length);
   const costRecords = runs().filter((entry) => Number.isFinite(entry.cost_usd));
   const knownSpend = costRecords.reduce((total, entry) => total + entry.cost_usd, 0);
-  view.innerHTML = heading("Observability", "Review recorded run health, spending, and the original scalar-metrics dashboard.",
+  const launch = run("sft-1c");
+  const attempts = launch?.operations?.attempts ?? [];
+  const budget = budgetChart(launch?.operations?.budget, launch?.operations?.recorded_stages);
+  const probes = runs().filter((entry) => entry.probe?.batches?.length);
+  view.innerHTML = heading("Observability", "Inspect launch evidence, compute limits, and saved health checks.",
     `<a href="/legacy" class="button" target="_blank" rel="noopener">${icon("external", 16)} Open original dashboard</a>`
-  ) + `<div class="overview-stats">
-    ${stat("Run records", number(runs().length, 0), "Loaded from the selected checkout", "flask")}
-    ${stat("Metric sources", number(files.length, 0), "Runs with plottable samples", "activity")}
-    ${stat("Recorded running", number(active.length, 0), "Status from local files", "pulse")}
-    ${stat("Recorded compute", costRecords.length ? usd(knownSpend) : "—", `${costRecords.length} itemized runs`, "clock")}
+  ) + `
+  <div class="operations-grid">
+    <section class="card panel">
+      <div class="card-head"><div><h2>Run 1c launch record</h2><p>Saved controller receipts</p></div>${launch ? badge(launch.status) : ""}</div>
+      ${attempts.length ? `<ol class="attempt-list">${attempts.map((attempt) => `<li>
+        <div class="attempt-header"><time datetime="${esc(attempt.at)}">${esc(launchTime(attempt.at))}</time>${badge(attempt.status)}</div>
+        <p>The provider could not allocate the requested Secure A40. The receipt records zero matching Pods.</p>
+        ${attempt.requires_approval ? '<small>Another request requires owner approval.</small>' : ""}
+      </li>`).join("")}</ol>` : placeholder("No capacity refusals recorded", "The controller’s saved capacity receipts appear here.")}
+      ${launch ? `<div class="inline-actions">${linkButton("#experiments/sft-1c", "Inspect Run 1c", "flask", "small plain")}</div>` : ""}
+      <p class="source-note">Historical receipts. Current GPU availability is unknown.</p>
+    </section>
+    ${budget}
+    <section class="card panel">
+      <div class="card-head"><div><h2>Recorded gates</h2><p>Readiness and validation evidence</p></div></div>
+      ${snapshot.gates.length ? snapshot.gates.map((gate) => `<div class="health-item"><div class="health-title">
+        <h3>${esc(gate.title)}</h3>${badge(gate.status)}</div><p>${esc(gate.description)}</p>
+        ${gate.counts?.floor > 0 ? `<progress class="gate-progress" aria-label="RL task admission" value="${Math.min(gate.counts.eligible, gate.counts.floor)}" max="${gate.counts.floor}"></progress>
+          <small>${number(gate.counts.eligible, 0)} eligible / ${number(gate.counts.floor, 0)} required · ${number(gate.counts.shortfall, 0)} short</small>` : ""}
+      </div>`).join("") : placeholder("No recorded gates", "Gate results appear when verification receipts are available.")}
+    </section>
+    <section class="card panel">
+      <div class="card-head"><div><h2>Recorded compute spend</h2><p>Billed amounts with available evidence</p></div>
+        <strong class="mono">${costRecords.length ? usd(knownSpend) : "—"}</strong></div>
+      ${costRecords.length ? `<ul class="divider-list">${costRecords.map((entry) => `<li>
+        <a class="table-link" href="${routeTo("experiments", entry.id)}">${esc(entry.title)}</a><span class="mono">${usd(entry.cost_usd, 4)}</span></li>`).join("")}</ul>`
+        : placeholder("No billing receipts", "Saved billed amounts appear here when available.")}
+    </section>
   </div>
-  <section class="card panel">
-    <div class="card-head"><div><h2>Recorded gates</h2><p>Last saved readiness and validation evidence</p></div><span class="badge">Local records</span></div>
-    ${snapshot.gates.length ? snapshot.gates.map((gate) => `<div class="health-item"><div class="health-title">
-      <h3>${esc(gate.title)}</h3>${badge(gate.status)}</div><p>${esc(gate.description)} · ${esc(gate.source)}</p></div>`).join("")
-      : placeholder("No recorded gates", "Readiness entries appear when verification receipts are available.")}
-  </section>
-  <section class="card panel">
-    <div class="card-head"><div><h2>Original training dashboard</h2><p>Event-log viewer from the repository’s observability tools</p></div></div>
+  ${probes.map(probeChart).join("")}
+  <details class="card panel legacy-panel">
+    <summary><strong>Original training dashboard</strong></summary>
     <iframe class="legacy-frame" title="Original coding agent observability dashboard" src="/legacy" loading="lazy" sandbox="allow-scripts"></iframe>
     <p class="source-note">This viewer reads the original event-log layout. The <a href="#metrics">metric explorer</a> also reads supported rehearsal and post-training records.</p>
-  </section>${footer()}`;
+  </details>${footer()}`;
 }
 
 function route() {
@@ -654,7 +739,7 @@ function route() {
 
 let chartRedraw = null;
 let resizeTimer;
-const handlers = { overview, experiments, metrics, architecture: () => renderArchitecture(view), evaluation, data: dataView, observability };
+const handlers = { overview, experiments, metrics, diagnostics, architecture: () => renderArchitecture(view), evaluation, data: dataView, observability };
 
 function render() {
   const { page, id } = route();

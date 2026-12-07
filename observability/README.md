@@ -24,15 +24,24 @@ python3 -m observability.console --project-root /path/to/project-checkout --port
   a CSV export for the current selection. SFT updates and standard rank-zero events
   appear as separate sources. The A/B rehearsal chart shows published checkpoint
   values when raw curves are unavailable.
+- **Diagnostics** shows training and validation loss, gradient norm, learning rate,
+  token throughput, and update duration for a selected run. Use the window selector
+  to inspect recent retained values. The summaries show their sample counts.
 - **Architecture** explains tensor shapes, the tied embedding, parameter counts,
-  and the training, inference, and sandbox pipelines.
-- **Evaluation and data** show recorded denominators, the edit and repair funnels,
-  the agent mix by supervised loss tokens, and verified artifact digest prefixes.
-- **Observability** embeds the original dashboard and shows recorded readiness
-  and evaluation gates. Its step chart also includes compatible SFT update series.
+  and the training, inference, and sandbox pipelines. The inference estimator
+  shows how weight and KV-buffer memory change with batch size and precision.
+- **Evaluation and data** show exact denominators, individual Wilson intervals for
+  greedy scores, edit and repair funnels, failure classes, and per-attempt resource use.
+  Data views show the agent mix by supervised loss tokens and verified artifact digest prefixes.
+- **Observability** shows saved launch outcomes, planned time and cost by stage,
+  recorded spend, and readiness gates. Saved generation probes show batch throughput,
+  prefill time, padding, and peak CUDA allocation when available. Expand the original
+  training dashboard to inspect its compatible SFT update series.
 
 Use the refresh button to reread local records. The console shows missing measurements
 as unavailable and distinguishes staged runs, CPU smoke tests, and completed training.
+Launch history is based on saved receipts. Resource availability and billing
+updates require separate provider checks.
 Snapshot JSON includes allowlisted metrics and metadata. Raw logs, task text, sealed
 inputs, environment files, credentials, and checkpoint bytes are outside its routes.
 The console has no launch controls and does not contact cloud services.

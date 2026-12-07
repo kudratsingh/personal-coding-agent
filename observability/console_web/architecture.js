@@ -140,6 +140,57 @@ function parameterChart() {
   return `<svg class="architecture-parameter-bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">${segments.join("")}</svg>`;
 }
 
+function cacheEstimator() {
+  return `<section class="architecture-card" aria-labelledby="architecture-cache-title">
+    <div class="architecture-section-heading"><h2 id="architecture-cache-title">Inference memory estimate</h2>
+      ${source("docs/walkthroughs/kv-cache.md", "KV cache walkthrough")}</div>
+    <div class="cache-layout">
+      <div class="cache-controls">
+        <label class="control">Batch size<select id="cache-batch">
+          ${[1, 8, 32, 64, 128, 256].map((batch) => `<option>${batch}</option>`).join("")}</select></label>
+        <label class="control">Weights / cache dtype<select id="cache-dtype">
+          <option value="4/2">FP32 / BF16</option><option value="4/4">FP32 / FP32</option>
+          <option value="2/2">BF16 / BF16</option></select></label>
+        <label class="cache-slider" for="cache-slots">Cache slots per row <output id="cache-slot-value">512</output></label>
+        <input class="cache-range" id="cache-slots" type="range" min="1" max="${2 * S.context - 1}" value="512">
+      </div>
+      <div class="cache-results" aria-live="polite">
+        <div id="cache-total"></div>
+        <div class="budget-track cache-track" aria-hidden="true">
+          <span style="--swatch:var(--arch-accent)" id="cache-weight-bar"></span>
+          <span style="--swatch:var(--arch-purple)" id="cache-kv-bar"></span>
+        </div>
+        <dl><div><dt>Model weights</dt><dd id="cache-weights"></dd></div>
+          <div><dt>Key and value buffers</dt><dd id="cache-kv"></dd></div></dl>
+      </div>
+    </div>
+    <p class="architecture-parameter-note">The runner reserves the padded prompt width plus its largest decode budget minus one slot.
+      Each layer stores keys and values for every batch row. The estimate covers weights and those two buffers.
+      <a href="#observability">See measured peak CUDA allocation</a> for the full recorded probe.</p>
+  </section>`;
+}
+
+function bindCacheEstimator(container) {
+  const batch = container.querySelector("#cache-batch");
+  const dtype = container.querySelector("#cache-dtype");
+  const slots = container.querySelector("#cache-slots");
+  const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(3)} GiB`;
+  function update() {
+    const [weightBytes, cacheBytes] = dtype.value.split("/").map(Number);
+    const weights = total * weightBytes;
+    const kv = 2 * S.layers * S.heads * HEAD_WIDTH * Number(batch.value) * Number(slots.value) * cacheBytes;
+    const combined = weights + kv;
+    container.querySelector("#cache-slot-value").textContent = number.format(Number(slots.value));
+    container.querySelector("#cache-total").textContent = gib(combined);
+    container.querySelector("#cache-weights").textContent = gib(weights);
+    container.querySelector("#cache-kv").textContent = gib(kv);
+    container.querySelector("#cache-weight-bar").style.width = `${100 * weights / combined}%`;
+    container.querySelector("#cache-kv-bar").style.width = `${100 * kv / combined}%`;
+  }
+  for (const field of [batch, dtype, slots]) field.addEventListener("input", update);
+  update();
+}
+
 function stagePanel(stage) {
   return `<div class="architecture-decoder-detail">
     <h3>${stage.title}</h3>
@@ -196,6 +247,8 @@ export function renderArchitecture(container) {
       <p class="architecture-parameter-note">The total counts the tied matrix once. Projections are bias-free, RoPE adds no weights, and optional query/key RMSNorm is off in this shape.</p>
     </section>
 
+    ${cacheEstimator()}
+
     <section class="architecture-card" aria-labelledby="architecture-training-title">
       <div class="architecture-section-heading"><h2 id="architecture-training-title">Training pipeline</h2></div>
       <ol class="architecture-training-grid" role="list">
@@ -219,6 +272,7 @@ export function renderArchitecture(container) {
 
   const tabs = Array.from(container.querySelectorAll(".architecture-flow [role='tab']"));
   const panel = container.querySelector("#architecture-stage");
+  bindCacheEstimator(container);
 
   function selectStage(index) {
     tabs.forEach((tab, current) => {

@@ -24,6 +24,8 @@ STATIC_ROUTES = {
     "/assets/architecture.css": ("architecture.css", CSS),
     "/assets/architecture.js": ("architecture.js", JAVASCRIPT),
     "/assets/visuals.js": ("visuals.js", JAVASCRIPT),
+    "/assets/research.js": ("research.js", JAVASCRIPT),
+    "/assets/research.css": ("research.css", CSS),
     "/assets/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 

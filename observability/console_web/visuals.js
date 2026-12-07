@@ -144,9 +144,10 @@ export function lineChart(root, datasets, { label, xLabel = "Recorded step", tig
       <text x="${inset.l - 8}" y="${y(v) + 3.5}" text-anchor="end">${axisValue(v)}</text>`;
   }).join("");
   const tickCount = width < 450 ? 3 : 5;
-  const xTicks = (steps.length === 1 ? steps : Array.from({ length: tickCount }, (_, i) => (
-    x0 + ((x1 - x0) * i) / (tickCount - 1)
-  ))).map((v, i, values) => {
+  const tickSteps = steps.length <= tickCount ? steps : [...new Set(Array.from({ length: tickCount }, (_, i) => (
+    steps[nearest(steps, x0 + ((x1 - x0) * i) / (tickCount - 1))]
+  )))];
+  const xTicks = tickSteps.map((v, i, values) => {
     const anchor = i === 0 && values.length > 1 ? "start" : i === values.length - 1 && values.length > 1 ? "end" : "middle";
     return `<text x="${x(v)}" y="${bottom + 17}" text-anchor="${anchor}">${axisValue(v)}</text>`;
   }).join("");
@@ -171,6 +172,7 @@ export function lineChart(root, datasets, { label, xLabel = "Recorded step", tig
   const input = root.querySelector("input");
   function inspect(index) {
     const step = steps[index];
+    root.dataset.inspectedStep = String(step);
     marker.setAttribute("x1", x(step));
     marker.setAttribute("x2", x(step));
     if (input) input.value = String(index);
@@ -181,7 +183,8 @@ export function lineChart(root, datasets, { label, xLabel = "Recorded step", tig
     }).filter(Boolean);
     readout.innerHTML = `<strong>${esc(xLabel)} ${axisValue(step)}</strong> · ${details.join(" · ")}`;
   }
-  inspect(steps.length - 1);
+  const previous = Number(root.dataset.inspectedStep);
+  inspect(Number.isFinite(previous) ? nearest(steps, previous) : steps.length - 1);
   input?.addEventListener("input", () => inspect(Number(input.value)));
   svg.addEventListener("pointermove", (event) => {
     const rect = svg.getBoundingClientRect();

@@ -45,6 +45,8 @@ def _request(
         ("/assets/architecture.css", "architecture.css", "text/css; charset=utf-8"),
         ("/assets/architecture.js", "architecture.js", "text/javascript; charset=utf-8"),
         ("/assets/visuals.js", "visuals.js", "text/javascript; charset=utf-8"),
+        ("/assets/research.js", "research.js", "text/javascript; charset=utf-8"),
+        ("/assets/research.css", "research.css", "text/css; charset=utf-8"),
         ("/assets/favicon.svg", "favicon.svg", "image/svg+xml"),
     ],
 )
