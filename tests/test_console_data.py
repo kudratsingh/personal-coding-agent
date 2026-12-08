@@ -503,28 +503,29 @@ def test_agent_checkpoint_comparison_requires_matching_scorecards(tmp_path: Path
             instances=[{"prompt": "PRIVATE INSTANCE"}],
         )
     assert candidate_id not in _by_id(build_snapshot(tmp_path)["benchmarks"])
+    match_rows = [
+        {
+            "condition": mode,
+            "checkpoint_sha256": digest,
+            "factors_changed": factors,
+            "comparable": True,
+            "scored": 30,
+            "unscored": 0,
+            "greedy_solved": [0, 5],
+            "sampled_solved": [solves, 25],
+            "run": "PRIVATE PATH",
+        }
+        for mode in modes
+        for digest, factors, solves in (
+            (baseline_digest, [], 0),
+            (candidate_digest, ["checkpoint"], 1),
+        )
+    ]
     comparison = {
         "schema": "agent-dev-comparison-v4",
         "comparable": True,
         "varied": ["checkpoint"],
-        "rows": [
-            {
-                "condition": mode,
-                "checkpoint_sha256": digest,
-                "factors_changed": factors,
-                "comparable": True,
-                "scored": 30,
-                "unscored": 0,
-                "greedy_solved": [0, 5],
-                "sampled_solved": [solves, 25],
-                "run": "PRIVATE PATH",
-            }
-            for mode in modes
-            for digest, factors, solves in (
-                (baseline_digest, [], 0),
-                (candidate_digest, ["checkpoint"], 1),
-            )
-        ],
+        "rows": match_rows,
     }
     path = f"{e1}/D06-D10-comparison.json"
     _json(tmp_path, path, **comparison)
@@ -535,7 +536,7 @@ def test_agent_checkpoint_comparison_requires_matching_scorecards(tmp_path: Path
     assert rows[candidate_id]["split"] == "D06–D10"
     assert rows["agent-e0-repair-3"]["counts"] == {"passed": 0, "total": 30}
     assert "PRIVATE" not in json.dumps(snapshot)
-    comparison["rows"][-1]["sampled_solved"] = [0, 25]
+    match_rows[-1]["sampled_solved"] = [0, 25]
     _json(tmp_path, path, **comparison)
     assert candidate_id not in _by_id(build_snapshot(tmp_path)["benchmarks"])
 

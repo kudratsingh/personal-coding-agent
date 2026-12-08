@@ -34,10 +34,8 @@ MAX_LOG_BYTES = 32 * 1024 * 1024
 
 
 def _numeric(value: object) -> TypeGuard[int | float]:
-    if type(value) not in (int, float):
-        return False
     try:
-        return math.isfinite(value)
+        return (type(value) is int or type(value) is float) and math.isfinite(value)
     except OverflowError:
         return False
 
