@@ -77,6 +77,21 @@ def test_filters_private_text_secrets_and_nonfinite_values(tmp_path: Path) -> No
     assert "Infinity" not in match.group(1)
 
 
+def test_oversized_numbers_do_not_hide_other_measurements(tmp_path: Path) -> None:
+    oversized = 10**400
+    _run(tmp_path, "normal", [_metric(1, loss=0.7)])
+    _run(
+        tmp_path,
+        "mixed",
+        [_metric(oversized, loss=3.0), _metric(1, loss=oversized, gradient_norm=0.8)],
+        actual_cost_usd=oversized,
+    )
+    records = {run["id"]: run for run in load_runs(tmp_path)}
+    assert records["normal"]["series"] == {"loss": [[1.0, 0.7]]}
+    assert records["mixed"]["series"] == {"gradient_norm": [[1.0, 0.8]]}
+    assert records["mixed"]["cost_usd"] is None
+
+
 def test_preserves_training_files_and_blocks_overwrite(tmp_path: Path) -> None:
     folder = _run(tmp_path, "active_run", [_metric(1, loss=2.0)])
     before = (folder / "record.json").read_bytes()

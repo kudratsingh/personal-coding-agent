@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Inspect Scratchcoder’s model architecture, experiment records, evaluation, and training telemetry.">
+  <meta name="color-scheme" content="dark">
+  <title>Scratchcoder · Research Console</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/architecture.css">
+  <link rel="stylesheet" href="/assets/research.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#view">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Workspace sidebar">
+      <div class="sidebar-brand">
+        <a href="#overview" class="brand" aria-label="Scratchcoder overview">
+          <span class="brand-mark">
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none">
+              <path d="M5 7.75 12 4l7 3.75L12 11.5 5 7.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              <path d="m5 12 7 3.75L19 12M5 16.25 12 20l7-3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span><strong>Scratchcoder</strong><small>Research console</small></span>
+        </a>
+        <button type="button" id="sidebar-close" class="icon-button mobile-menu" aria-label="Close navigation"></button>
+      </div>
+      <section class="workspace-card" aria-label="Current workspace">
+        <span class="workspace-icon" aria-hidden="true">S</span>
+        <div><strong>Personal Coding Agent</strong><small>S · 135M parameters</small></div>
+      </section>
+      <nav id="navigation" aria-label="Sections"></nav>
+      <div class="sidebar-footer">
+        <span class="signal-dot" aria-hidden="true"></span>
+        <div><strong>Local workspace</strong><small>Read-only console</small></div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button mobile-menu" type="button" id="menu-toggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"></button>
+          <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="breadcrumb-current">Overview</strong></div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="jump-button" id="open-search" aria-label="Find a run or metric"><span data-icon="search"></span><span>Find a run or metric</span><kbd>⌘ K</kbd></button>
+          <button type="button" class="icon-button" id="refresh" aria-label="Refresh recorded data" title="Refresh recorded data"></button>
+        </div>
+      </header>
+      <div id="data-notice" class="data-notice" role="status" hidden></div>
+      <main id="view" class="view" tabindex="-1" aria-live="off">
+        <div class="loading-state" role="status">Reading workspace records…</div>
+      </main>
+    </div>
+    <div class="nav-scrim" id="nav-scrim" aria-hidden="true" hidden></div>
+  </div>
+  <dialog id="search-dialog" class="search-dialog" aria-label="Find a page, run, or metric">
+    <div class="search-header"><span data-icon="search"></span><input id="global-query" autocomplete="off" placeholder="Search pages, runs, metrics…" aria-label="Search pages, runs, and metrics"><button type="button" class="icon-button" id="close-search" aria-label="Close search"></button></div>
+    <div id="global-results" class="search-results"></div>
+  </dialog>
+  <noscript><div class="noscript">This console needs JavaScript for navigation and charts. <a href="/legacy">Open the original observability dashboard</a>.</div></noscript>
+</body>
+</html>
