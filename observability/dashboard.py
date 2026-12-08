@@ -34,7 +34,12 @@ MAX_LOG_BYTES = 32 * 1024 * 1024
 
 
 def _numeric(value: object) -> TypeGuard[int | float]:
-    return (type(value) is int or type(value) is float) and math.isfinite(value)
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _valid_metric(key: object) -> bool:
@@ -62,7 +67,12 @@ def _read_events(path: Path, series: dict[str, list[list[float]]]) -> None:
             if not isinstance(fields, dict):
                 continue
             step, values = fields.get("step"), fields.get("metrics")
-            if type(step) is not int or step < 0 or not isinstance(values, dict):
+            if (
+                type(step) is not int
+                or step < 0
+                or not _numeric(step)
+                or not isinstance(values, dict)
+            ):
                 continue
             for key, value in values.items():
                 if not _valid_metric(key) or not _numeric(value):

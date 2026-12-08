@@ -140,6 +140,102 @@ function parameterChart() {
   return `<svg class="architecture-parameter-bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">${segments.join("")}</svg>`;
 }
 
+const tensorPaths = {
+  forward: "The uncached forward pass scores every query against the full sequence, applies a causal mask, and returns logits for every position.",
+  prefill: "Prefill processes the whole prompt together and fills each layer’s key and value buffers. The vocabulary projection runs only for the last prompt position.",
+  decode: "One new token queries the filled key and value slots, including its own. The attention score matrix has one query row per head.",
+};
+
+function tensorExplorer() {
+  return `<section class="architecture-card" aria-labelledby="architecture-tensor-title">
+    <div class="architecture-section-heading">
+      <h2 id="architecture-tensor-title">Tensor shapes by model path</h2>
+      ${source("src/scratchcoder/model/gpt.py", "Transformer implementation")}
+    </div>
+    <div class="architecture-tensor-controls">
+      <label class="control">Model path<select id="tensor-path">
+        <option value="forward">Uncached forward</option>
+        <option value="prefill">Cached prefill</option>
+        <option value="decode">Cached decode</option>
+      </select></label>
+      <label class="control">Batch size<select id="tensor-batch">
+        ${[1, 2, 4, 8, 16, 32, 64, 128, 256].map((batch) => `<option>${batch}</option>`).join("")}
+      </select></label>
+      <div class="architecture-tensor-context">
+        <label for="tensor-context">Context tokens</label>
+        <span id="tensor-context-value" aria-hidden="true"></span>
+        <input id="tensor-context" type="range" min="1" max="${S.context}" value="128">
+      </div>
+    </div>
+    <p id="tensor-path-detail" class="architecture-tensor-detail"></p>
+    <table class="architecture-tensor-table" aria-label="Tensor shapes and payload sizes" aria-describedby="tensor-size-note">
+      <thead><tr><th scope="col">Tensor</th><th scope="col">Shape</th><th scope="col">Payload</th></tr></thead>
+      <tbody id="tensor-rows"></tbody>
+    </table>
+    <p id="tensor-size-note" class="architecture-parameter-note">Payload is the size of one tensor using int64 token IDs and FP32 floating-point elements. Attention scores describe the reference attention implementation. Total runtime memory depends on dtype, kernel, and allocation behavior.</p>
+    <p id="tensor-status" class="sr-only" role="status"></p>
+  </section>`;
+}
+
+function tensorPayload(shape, itemBytes) {
+  const bytes = shape.reduce((size, dimension) => size * dimension, itemBytes);
+  const [unit, divisor] = [["GiB", 1024 ** 3], ["MiB", 1024 ** 2], ["KiB", 1024], ["B", 1]]
+    .find(([, scale]) => bytes >= scale);
+  return `${number.format(bytes / divisor)} ${unit}`;
+}
+
+export function describeTensors(mode, batchSize, tokens) {
+  const queries = mode === "decode" ? 1 : tokens;
+  const logits = mode === "forward" ? [batchSize, queries, S.vocabulary] : [batchSize, S.vocabulary];
+  return [
+    ["Token IDs", [batchSize, queries], 8],
+    ["Residual stream", [batchSize, queries, S.width], 4],
+    ["Combined QKV projection", [batchSize, queries, 3 * S.width], 4],
+    ["Queries", [batchSize, S.heads, queries, HEAD_WIDTH], 4],
+    ["Keys or values (each)", [batchSize, S.heads, tokens, HEAD_WIDTH], 4],
+    ["Attention scores", [batchSize, S.heads, queries, tokens], 4],
+    ["MLP expansion", [batchSize, queries, MLP_WIDTH], 4],
+    ["Output logits", logits, 4],
+  ].map(([label, dimensions, itemBytes]) => ({
+    label,
+    shape: dimensions.map((dimension) => number.format(dimension)).join(" × "),
+    payload: tensorPayload(dimensions, itemBytes),
+  }));
+}
+
+function bindTensorExplorer(container) {
+  const path = container.querySelector("#tensor-path");
+  const batch = container.querySelector("#tensor-batch");
+  const context = container.querySelector("#tensor-context");
+  const contextValue = container.querySelector("#tensor-context-value");
+  const detail = container.querySelector("#tensor-path-detail");
+  const tbody = container.querySelector("#tensor-rows");
+  const status = container.querySelector("#tensor-status");
+
+  function update() {
+    const mode = path.value;
+    context.min = mode === "decode" ? "2" : "1";
+    const tokens = Number(context.value);
+    const batchSize = Number(batch.value);
+    contextValue.textContent = number.format(tokens);
+    detail.textContent = tensorPaths[mode];
+    tbody.innerHTML = describeTensors(mode, batchSize, tokens).map(({ label, shape, payload }) => `<tr>
+      <th scope="row">${label}</th>
+      <td><code>${shape}</code></td>
+      <td>${payload}</td>
+    </tr>`).join("");
+  }
+
+  for (const control of [path, batch, context]) {
+    control.addEventListener("input", update);
+    control.addEventListener("change", () => {
+      const logits = tbody.lastElementChild.cells;
+      status.textContent = `${path.selectedOptions[0].textContent}, batch ${batch.value}, ${number.format(Number(context.value))} context tokens. Output logits ${logits[1].textContent}, ${logits[2].textContent}.`;
+    });
+  }
+  update();
+}
+
 function cacheEstimator() {
   return `<section class="architecture-card" aria-labelledby="architecture-cache-title">
     <div class="architecture-section-heading"><h2 id="architecture-cache-title">Inference memory estimate</h2>
@@ -232,6 +328,8 @@ export function renderArchitecture(container) {
       <p class="architecture-shape-key"><code>B</code> batch size <span>·</span> <code>T</code> sequence length <span>·</span> <code>V</code> vocabulary size</p>
     </section>
 
+    ${tensorExplorer()}
+
     <section class="architecture-card architecture-parameters" aria-labelledby="architecture-parameters-title">
       <div class="architecture-section-heading">
         <h2 id="architecture-parameters-title">Parameter breakdown</h2>
@@ -272,6 +370,7 @@ export function renderArchitecture(container) {
 
   const tabs = Array.from(container.querySelectorAll(".architecture-flow [role='tab']"));
   const panel = container.querySelector("#architecture-stage");
+  bindTensorExplorer(container);
   bindCacheEstimator(container);
 
   function selectStage(index) {

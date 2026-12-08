@@ -482,6 +482,64 @@ def test_counts_are_limited_to_named_evidence_and_valid_numbers(tmp_path: Path) 
     assert "PRIVATE" not in json.dumps(snapshot)
 
 
+def test_agent_checkpoint_comparison_requires_matching_scorecards(tmp_path: Path) -> None:
+    modes = ("single", "repair-3")
+    baseline_digest, candidate_digest = "a" * 64, "f" * 64
+    e1 = "runs/agent-dev-20261207-e1"
+    candidate_id = "agent-e1-d06-d10-repair-3"
+    for path, digest, solves in (
+        ("runs/agent-dev-20261116-e0-C-e2", baseline_digest, 0),
+        (f"{e1}/D06-D10", candidate_digest, 1),
+    ):
+        _json(
+            tmp_path,
+            f"{path}/scorecard.json",
+            schema="agent-dev-scorecard-v1",
+            identity={"checkpoint_sha256": digest},
+            groups={
+                f"model/{mode}": {"all": {"solved": solves, "scored": 30, "unscored": 0}}
+                for mode in modes
+            },
+            instances=[{"prompt": "PRIVATE INSTANCE"}],
+        )
+    assert candidate_id not in _by_id(build_snapshot(tmp_path)["benchmarks"])
+    comparison = {
+        "schema": "agent-dev-comparison-v4",
+        "comparable": True,
+        "varied": ["checkpoint"],
+        "rows": [
+            {
+                "condition": mode,
+                "checkpoint_sha256": digest,
+                "factors_changed": factors,
+                "comparable": True,
+                "scored": 30,
+                "unscored": 0,
+                "greedy_solved": [0, 5],
+                "sampled_solved": [solves, 25],
+                "run": "PRIVATE PATH",
+            }
+            for mode in modes
+            for digest, factors, solves in (
+                (baseline_digest, [], 0),
+                (candidate_digest, ["checkpoint"], 1),
+            )
+        ],
+    }
+    path = f"{e1}/D06-D10-comparison.json"
+    _json(tmp_path, path, **comparison)
+    snapshot = build_snapshot(tmp_path)
+    rows = _by_id(snapshot["benchmarks"])
+    assert rows[candidate_id]["run_id"] == "sft-1c"
+    assert rows[candidate_id]["counts"] == {"passed": 1, "total": 30}
+    assert rows[candidate_id]["split"] == "D06–D10"
+    assert rows["agent-e0-repair-3"]["counts"] == {"passed": 0, "total": 30}
+    assert "PRIVATE" not in json.dumps(snapshot)
+    comparison["rows"][-1]["sampled_solved"] = [0, 25]
+    _json(tmp_path, path, **comparison)
+    assert candidate_id not in _by_id(build_snapshot(tmp_path)["benchmarks"])
+
+
 def test_symlinked_paths_and_unlisted_logs_are_ignored(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     outside = tmp_path / "outside"

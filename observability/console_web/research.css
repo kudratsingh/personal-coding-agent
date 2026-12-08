@@ -36,6 +36,11 @@
 .diagnostic-latest strong { display: block; color: var(--accent); font: 650 1.05rem var(--mono); }
 .diagnostic-latest small { color: var(--muted); font: .73rem var(--mono); }
 .diagnostic-card .chart-readout { flex-wrap: wrap; }
+.slow-updates-table { margin-top: .5rem; table-layout: fixed; }
+.slow-updates-table.data-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+.slow-updates-table th:first-child { width: 16%; }
+.slow-updates-table th[scope="row"] { color: var(--text); }
+.slow-updates-table tr:last-child th[scope="row"] { border-bottom: 0; }
 .attempt-list { list-style: none; padding: 0; margin: 1rem 0 0; }
 .attempt-list li { padding: .8rem .9rem; border-left: 3px solid #e59396; background: #291f29; border-radius: 0 8px 8px 0; }
 .attempt-list li + li { margin-top: .6rem; }
@@ -105,6 +110,7 @@
   .intro-lineage { border-left: 0; border-top: 1px solid #3b5659; padding: .85rem 0 0; }
   .diagnostic-summary { grid-template-columns: minmax(0, 1fr); }
   .diagnostic-summary > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .slow-updates-table :is(th, td) { padding: .55rem .25rem; font-size: .74rem; }
   .agent-breakdown { grid-template-columns: minmax(0, 1fr); }
   .cache-layout { grid-template-columns: minmax(0, 1fr); }
 }

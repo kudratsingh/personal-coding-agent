@@ -383,6 +383,70 @@
   font-size: 0.72rem;
 }
 
+.architecture-tensor-controls {
+  align-items: end;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1.25fr) minmax(80px, 0.6fr) minmax(0, 1.5fr);
+}
+
+.architecture-tensor-context {
+  align-items: center;
+  color: var(--arch-muted);
+  display: grid;
+  font-size: 0.81rem;
+  gap: 0.32rem;
+  grid-template-columns: 1fr auto;
+}
+
+.architecture-tensor-context span {
+  color: var(--arch-text);
+  font-family: var(--arch-mono);
+}
+
+.architecture-tensor-context input {
+  accent-color: var(--arch-accent);
+  grid-column: 1 / -1;
+  height: 2.36rem;
+  margin: 0;
+  width: 100%;
+}
+
+.architecture-view .architecture-tensor-detail {
+  margin: 12px 0;
+}
+
+.architecture-tensor-table {
+  border-collapse: collapse;
+  font-size: 0.83rem;
+  text-align: left;
+  width: 100%;
+}
+
+.architecture-tensor-table :is(th, td) {
+  border-bottom: 1px solid var(--arch-line);
+  padding: 7px 10px;
+}
+
+.architecture-tensor-table thead th {
+  background: var(--arch-surface-2);
+  color: var(--arch-muted);
+  font-size: 0.76rem;
+}
+
+.architecture-tensor-table tbody th {
+  font-weight: 550;
+}
+
+.architecture-tensor-table :is(th, td):last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.architecture-tensor-table tbody td:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
 .architecture-parameter-total strong {
   color: var(--arch-text);
   font-size: 1.02rem;
@@ -535,6 +599,18 @@
 
   .architecture-card {
     padding: 15px;
+  }
+
+  .architecture-tensor-controls {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .architecture-tensor-context {
+    grid-column: 1 / -1;
+  }
+
+  .architecture-tensor-table :is(th, td) {
+    padding-inline: 5px;
   }
 
   .architecture-stage {

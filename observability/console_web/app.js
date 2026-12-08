@@ -59,7 +59,7 @@ let snapshot = { runs: [], benchmarks: [], gates: [], artifacts: [], dataset: nu
 let lastRead = null;
 const state = {
   runQuery: "", runStage: "", runStatus: "", sort: "recent",
-  axis: null, metric: null, comparison: new Set(), evaluation: "all", funnelMode: "repair-3",
+  axis: null, metric: null, comparison: new Set(), evaluation: "all", funnelMode: "repair-3", funnelSplit: null,
   diagnosticRun: null, diagnosticWindow: 0,
 };
 const runs = () => snapshot.runs;
@@ -566,14 +566,15 @@ const FUNNEL = [
   ["public_passed", "Public tests passed"], ["solved", "Solved"],
 ];
 
-function evaluationFunnel() {
-  const records = snapshot.benchmarks.filter((row) => row.stage === "agent"
-    && row.run_id === "sft-1b" && row.condition === state.funnelMode && row.funnel?.instances > 0);
+const AGENT_MODELS = [["sft-1b", "Run 1b"], ["sft-1c", "Run 1c"]];
+
+function evaluationFunnel(entries) {
+  const records = entries.filter((row) => row.funnel?.instances > 0);
   if (!records.length) return placeholder("No recorded funnel", "This scorecard provides solve counts only.");
   return `<div class="funnel-table" role="table" aria-label="Agent outcome counts per attempt">
     <div class="funnel-row funnel-head" role="row" style="--funnel-series:${records.length}">
       <span role="columnheader">Stage reached</span>
-      ${records.map((row, index) => `<span role="columnheader"><i class="legend-key" style="--swatch:${COLORS[index % COLORS.length]}"></i> ${esc(row.split)}</span>`).join("")}
+      ${records.map((row, index) => `<span role="columnheader"><i class="legend-key" aria-hidden="true" style="--swatch:${COLORS[index % COLORS.length]}"></i> ${esc(row.displayLabel)}</span>`).join("")}
     </div>
     ${FUNNEL.map(([key, title]) => `<div class="funnel-row" role="row" style="--funnel-series:${records.length}">
       <span role="rowheader">${title}</span>
@@ -591,14 +592,20 @@ function evaluationFunnel() {
 function evaluation() {
   const categories = ["all", "benchmark", "development", "agent"];
   const group = snapshot.benchmarks.filter((entry) => state.evaluation === "all" || entry.stage === state.evaluation);
-  const agent = snapshot.benchmarks.filter((entry) => entry.stage === "agent" && entry.run_id === "sft-1b");
-  const single = sums(agent.filter((entry) => (entry.condition || entry.id) === "single" || /single$/.test(entry.id)));
-  const repair = sums(agent.filter((entry) => (entry.condition || entry.id) === "repair-3" || /repair-3$/.test(entry.id)));
+  const agent = snapshot.benchmarks.filter((entry) => entry.stage === "agent");
+  const splits = [...new Set(agent.map((entry) => entry.split))].sort();
+  if (!splits.includes(state.funnelSplit)) state.funnelSplit = splits[0];
+  const selected = AGENT_MODELS.flatMap(([id, displayLabel]) => agent
+    .filter((entry) => entry.run_id === id && entry.split === state.funnelSplit && entry.condition === state.funnelMode)
+    .map((entry) => ({ ...entry, displayLabel })));
   const admission = snapshot.gates.find((entry) => entry.id === "rl-admission");
-  const entries = [
-    ["Single attempt", single, "One edit opportunity per attempt."],
-    ["Repair-3", repair, "Up to three edits with test feedback."],
-  ];
+  const modes = [["single", "Single attempt"], ["repair-3", "Repair-3"]];
+  const coverage = (id, mode) => {
+    const entries = agent.filter((entry) => entry.run_id === id && entry.condition === mode);
+    const counts = sums(entries);
+    return counts ? `<strong class="mono">${number(counts[0], 0)} / ${number(counts[1], 0)}</strong>
+      <small>${esc(entries.map((entry) => entry.split).join(", "))}</small>` : "—";
+  };
   view.innerHTML = heading("Evaluation", "Inspect functional correctness across published benchmarks, the development pool, and repository-editing cases.") + `
     <div class="row-grid">
       <section class="card panel">
@@ -606,22 +613,26 @@ function evaluation() {
         ${benchmarkIntervals()}
       </section>
       <section class="card panel">
-        <div class="card-head"><div><h2>Agent development baseline</h2><p>SFT-1b · frozen edit and repair cases</p></div></div>
-        <dl class="run-info">${entries.map(([title, counts, description]) => `<div><dt>${title}</dt>
-          <dd class="mono">${counts ? `${number(counts[0], 0)} / ${number(counts[1], 0)}` : "—"}</dd>
-          <dd class="source-note">${description}</dd></div>`).join("")}</dl>
-        <p class="source-note">Counts are attempts across fixed decoding settings. The case-group rows below keep the two evaluations visible.</p>
+        <div class="card-head"><div><h2>Agent development solves</h2><p>Count of solved attempts across recorded cases</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Checkpoint</th>
+          ${modes.map(([, label]) => `<th scope="col">${label}</th>`).join("")}</tr></thead><tbody>
+          ${AGENT_MODELS.map(([id, label]) => `<tr><th scope="row">${label}</th>
+            ${modes.map(([mode]) => `<td>${coverage(id, mode)}</td>`).join("")}</tr>`).join("")}
+        </tbody></table></div>
+        <p class="source-note">The same case and decoding settings are used in each matched cohort. Repair-3 allows up to three edit turns with test feedback.</p>
         ${admission ? `<div class="section-top health-item"><div class="health-title"><h3>RL task admission</h3>${badge(admission.status)}</div>
           <p>${number(admission.counts?.eligible, 0)} eligible against a floor of ${number(admission.counts?.floor, 0)} for the planned comparison.</p></div>` : ""}
       </section>
     </div>
     <section class="card panel">
-      <div class="card-head"><div><h2>Agent repair funnel</h2><p>Where attempts reached each stage in the saved SFT-1b scorecards</p></div></div>
-      <div class="filters"><div class="segmented" role="group" aria-label="Funnel condition">${["single", "repair-3"].map((key) => `
-        <button type="button" class="segment" data-funnel="${key}" aria-pressed="${key === state.funnelMode}">${key === "single" ? "Single attempt" : "Repair-3"}</button>`).join("")}</div></div>
-      ${evaluationFunnel()}
+      <div class="card-head"><div><h2>Agent edit funnel</h2><p>Compare where attempts reached each stage by checkpoint</p></div></div>
+      <div class="filters"><div class="segmented" role="group" aria-label="Funnel condition">${modes.map(([key, label]) => `
+        <button type="button" class="segment" data-funnel="${key}" aria-pressed="${key === state.funnelMode}">${label}</button>`).join("")}</div>
+        ${splits.length > 1 ? `<div class="segmented" role="group" aria-label="Development cohort">${splits.map((split) => `
+          <button type="button" class="segment" data-funnel-split="${esc(split)}" aria-pressed="${split === state.funnelSplit}">${esc(split)}</button>`).join("")}</div>` : ""}</div>
+      ${evaluationFunnel(selected)}
       <p class="source-note">Each value counts attempts that reached the stage at least once. Repeated model turns within an attempt count toward the same denominator.</p>
-      ${agentBreakdown(agent.filter((entry) => entry.condition === state.funnelMode))}
+      ${agentBreakdown(selected)}
     </section>
     <section class="card panel">
       <div class="card-head"><div><h2>Scorecards</h2><p>Recorded denominators and protocols</p></div></div>
@@ -633,6 +644,11 @@ function evaluation() {
     state.funnelMode = button.dataset.funnel;
     evaluation();
     document.querySelector(`[data-funnel="${state.funnelMode}"]`).focus();
+  }));
+  document.querySelectorAll("[data-funnel-split]").forEach((button) => button.addEventListener("click", () => {
+    state.funnelSplit = button.dataset.funnelSplit;
+    evaluation();
+    document.querySelector(`[data-funnel-split="${state.funnelSplit}"]`).focus();
   }));
   document.querySelectorAll("[data-eval]").forEach((button) => button.addEventListener("click", () => {
     state.evaluation = button.dataset.eval;

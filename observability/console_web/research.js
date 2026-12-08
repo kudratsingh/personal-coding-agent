@@ -33,6 +33,33 @@ function period(rows, limit) {
   return limit ? rows.slice(-limit) : rows;
 }
 
+function slowUpdates(metrics, limit, updateLabel) {
+  const timings = period(points(metrics.step_seconds), limit).filter(([, seconds]) => seconds > 0);
+  const median = percentile(timings.map(([, seconds]) => seconds), 0.5);
+  const slowest = timings.sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 5);
+  const throughput = new Map(points(metrics.tokens_per_second));
+  const gradients = new Map(points(metrics.gradient_norm));
+  const unavailable = '<span aria-hidden="true">—</span><span class="sr-only">Unavailable</span>';
+  const context = (value) => value >= 0 ? metricValue(value) : unavailable;
+
+  return `<section class="card panel">
+    <div class="card-head"><div><h2 id="slow-updates-heading">Slowest recorded ${updateLabel.toLowerCase()}s</h2>
+      ${timings.length ? `<p>Window median ${metricValue(median)} s across ${number(timings.length, 0)} timing ${timings.length === 1 ? "sample" : "samples"}</p>` : ""}</div></div>
+    ${slowest.length ? `<table class="data-table slow-updates-table" aria-labelledby="slow-updates-heading" aria-describedby="slow-updates-note">
+      <thead><tr><th scope="col">${updateLabel}</th><th scope="col" class="num">Duration</th>
+        <th scope="col" class="num">Tokens/s</th><th scope="col" class="num">Gradient norm</th></tr></thead>
+      <tbody>${slowest.map(([step, seconds]) => {
+        const multiple = seconds / median;
+        return `<tr><th scope="row" class="mono">${number(step, 0)}</th>
+          <td class="num mono">${metricValue(seconds)} s${Number.isFinite(multiple) && multiple > 0 ? `<small>${metricValue(multiple)}× median</small>` : ""}</td>
+          <td class="num mono">${context(throughput.get(step))}</td>
+          <td class="num mono">${context(gradients.get(step))}</td></tr>`;
+      }).join("")}</tbody></table>
+      <p id="slow-updates-note" class="source-note">Ranked by positive duration within the selected window. Throughput and gradient norm use retained readings at the same ${updateLabel.toLowerCase()} when available.</p>` :
+      `<p class="source-note">No positive durations are recorded in this window.</p>`}
+  </section>`;
+}
+
 export function diagnosticGrid(entry, limit) {
   const panels = PANELS.map((panel) => ({
     ...panel,
@@ -61,7 +88,8 @@ export function diagnosticGrid(entry, limit) {
           <div class="diagnostic-latest"><strong>${metricValue(latest[1])}</strong><small>${updateLabel} ${number(latest[0], 0)}</small></div></div>
         <div class="plot" data-diagnostic-index="${index}"></div>
       </section>`;
-    }).join("")}</div>`;
+    }).join("")}</div>
+    ${slowUpdates(entry.metrics, limit, updateLabel)}`;
   return {
     html,
     draw(parent) {
@@ -166,7 +194,7 @@ export function agentBreakdown(entries) {
     })).filter(({ count }) => count > 0);
     const classified = totals.reduce((sum, item) => sum + item.count, 0);
     if (classified < failed) totals.push({ label: "Unclassified", color: "var(--muted)", count: failed - classified });
-    return `<div class="failure-row"><h4>${esc(entry.split)} · ${number(failed, 0)} failed attempts</h4>
+    return `<div class="failure-row"><h4>${esc(entry.displayLabel ?? entry.split)} · ${number(failed, 0)} failed attempts</h4>
       <div class="budget-track" aria-hidden="true">${totals.map(({ color, count }) =>
         `<span style="--swatch:${color};width:${100 * count / failed}%"></span>`
       ).join("")}</div><ul class="plot-legend">${totals.map(({ color, label, count }) =>
@@ -176,7 +204,7 @@ export function agentBreakdown(entries) {
   return `<div class="agent-breakdown section-top">
     ${failureRows ? `<section><h3>Failure classes</h3>${failureRows}</section>` : ""}
     ${effort.length ? `<section><h3>Effort per scored attempt</h3><dl class="effort-list">${effort.map((entry) => `<div>
-      <dt>${esc(entry.split)}</dt>
+      <dt>${esc(entry.displayLabel ?? entry.split)}</dt>
       ${Number.isFinite(entry.diagnostics.generated_tokens) ? `<dd>${number(entry.diagnostics.generated_tokens / entry.counts.total, 0)} generated tokens</dd>` : ""}
       ${Number.isFinite(entry.diagnostics.sandbox_calls) ? `<dd>${number(entry.diagnostics.sandbox_calls / entry.counts.total, 2)} sandbox calls</dd>` : ""}
     </div>`).join("")}</dl></section>` : ""}

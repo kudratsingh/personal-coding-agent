@@ -1,11 +1,17 @@
 """Exercise the console's loopback routes with authored local fixtures."""
 
 import json
+import os
+import signal
+import subprocess
+import sys
 from collections.abc import Iterator
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPMessage
 from pathlib import Path
+from select import select
 from threading import Thread
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -99,6 +105,71 @@ def test_snapshot_serves_empty_checkout(serve_console: console.ConsoleServer) ->
     snapshot = json.loads(body)
     assert snapshot["runs"] == []
     assert snapshot["summary"]["runs"] == 0
+
+
+def test_cli_serves_bundled_ui_and_refreshes_explicit_checkout(tmp_path: Path) -> None:
+    project_root = tmp_path / "local evidence"
+    project_root.mkdir()
+    console_checkout = Path(__file__).resolve().parents[1]
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "observability.console",
+            "--project-root",
+            str(project_root),
+            "--port",
+            "0",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(console_checkout)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdout is not None
+            assert select([process.stdout], [], [], 5)[0], "console did not report its address"
+            prefix = "Project console available at "
+            announcement = process.stdout.readline().strip()
+            assert announcement.startswith(prefix), announcement
+            address = urlsplit(announcement.removeprefix(prefix))
+            port = address.port
+            assert (address.scheme, address.hostname, address.path) == ("http", "127.0.0.1", "/")
+            assert port is not None and port > 0
+
+            status, _, html = _request(port, "/")
+            assert status == HTTPStatus.OK
+            assert b"/assets/app.js" in html
+            status, headers, script = _request(port, "/assets/app.js")
+            assert status == HTTPStatus.OK
+            assert headers.get("Content-Type") == "text/javascript; charset=utf-8"
+            assert script == (console.WEB_ROOT / "app.js").read_bytes()
+
+            status, _, body = _request(port, "/api/snapshot")
+            assert status == HTTPStatus.OK
+            assert json.loads(body)["runs"] == []
+
+            run = project_root / "runs/train-fixture"
+            run.mkdir(parents=True)
+            (run / "record.json").write_text('{"status":"running","config":"PRIVATE FIXTURE"}')
+            (run / "events-rank0.jsonl").write_text(
+                '{"event":"metrics","fields":{"step":2,"metrics":{"loss":1.5}}}\n'
+            )
+            status, _, body = _request(port, "/api/snapshot")
+            assert status == HTTPStatus.OK
+            (entry,) = json.loads(body)["runs"]
+            assert entry["id"] == "event/train-fixture"
+            assert entry["metrics"] == {"loss": [[2, 1.5]]}
+            assert b"PRIVATE FIXTURE" not in body
+
+            process.send_signal(signal.SIGINT)
+            _, errors = process.communicate(timeout=5)
+            assert process.returncode == 0, errors
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=5)
 
 
 def test_rejects_disallowed_hosts_paths_and_writes(

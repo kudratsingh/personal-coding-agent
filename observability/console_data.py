@@ -17,6 +17,8 @@ MAX_POINTS = 2400
 MAX_SAFE_INTEGER = 2**53 - 1
 RUN_1B = "runs/posttrain-shared-1b"
 RUN_1C = "runs/posttrain-shared-1c"
+AGENT_E1 = "runs/agent-dev-20261207-e1"
+AGENT_CONDITIONS = ("single", "repair-3")
 SMOKE_1C = "runs/posttrain-smoke-1c/run/runs/posttrain-1c-sft"
 RUN_STATUS = ("running", "completed", "failed", "stopped")
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -942,6 +944,88 @@ def _agent_diagnostics(group: dict[str, Any], counts: dict[str, int]) -> dict[st
     return diagnostics
 
 
+def _comparison_counts(row: dict[str, Any]) -> dict[str, int]:
+    greedy = _array(row.get("greedy_solved"))
+    sampled = _array(row.get("sampled_solved"))
+    if len(greedy) != 2 or len(sampled) != 2:
+        return {}
+    if any(_count(value) is None for value in greedy + sampled):
+        return {}
+    return _paired_counts(greedy[0] + sampled[0], greedy[1] + sampled[1])
+
+
+def _agent_e1_match(
+    report: dict[str, Any], baseline: dict[str, Any], candidate: dict[str, Any]
+) -> bool:
+    if (
+        report.get("schema") != "agent-dev-comparison-v4"
+        or report.get("comparable") is not True
+        or report.get("varied") != ["checkpoint"]
+    ):
+        return False
+    for scorecard, factors in ((baseline, []), (candidate, ["checkpoint"])):
+        identity = _object(scorecard.get("identity"))
+        digest = identity.get("checkpoint_sha256")
+        if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+            return False
+        groups = _object(scorecard.get("groups"))
+        for mode in AGENT_CONDITIONS:
+            group = _object(_object(groups.get(f"model/{mode}")).get("all"))
+            counts = _paired_counts(group.get("solved"), group.get("scored"))
+            if not counts or _count(group.get("unscored")) != 0:
+                return False
+            if not any(
+                row.get("condition") == mode
+                and row.get("checkpoint_sha256") == digest
+                and row.get("comparable") is True
+                and row.get("factors_changed") == factors
+                and _count(row.get("scored")) == counts["total"]
+                and _count(row.get("unscored")) == 0
+                and _comparison_counts(row) == counts
+                for item in _array(report.get("rows"))
+                if (row := _object(item))
+            ):
+                return False
+    return True
+
+
+def _agent_benchmarks(
+    scorecard: dict[str, Any], split: str, cases: str, run_id: str
+) -> list[dict[str, Any]]:
+    if scorecard.get("schema") != "agent-dev-scorecard-v1":
+        return []
+    rows = []
+    groups = _object(scorecard.get("groups"))
+    for mode in AGENT_CONDITIONS:
+        group = _object(_object(groups.get(f"model/{mode}")).get("all"))
+        counts = _paired_counts(group.get("solved"), group.get("scored"))
+        if not counts:
+            continue
+        row = _benchmark(
+            f"agent-{split}-{mode}",
+            f"Agent {cases} · {mode}",
+            "agent",
+            f"Solved instances on development cases {cases}.",
+            "Agent development scorecard",
+            counts,
+            run_id,
+        )
+        row.update(split=cases, condition=mode)
+        if diagnostics := _agent_diagnostics(group, counts):
+            row["diagnostics"] = diagnostics
+        instances = _object(_object(group.get("funnel")).get("per_instance"))
+        if (total := _count(instances.get("instances"))) is not None and total:
+            funnel = {
+                key: value
+                for key in FUNNEL_FIELDS
+                if (value := _count(instances.get(key))) is not None and value <= total
+            }
+            if funnel.get("solved") == counts["passed"] and len(funnel) > 2:
+                row["funnel"] = funnel
+        rows.append(row)
+    return rows
+
+
 def _development_benchmarks(root: Path) -> list[dict[str, Any]]:
     rows = []
     baseline = _record(root, "runs/posttrain-shared/results/pool-dev-baseline.json")
@@ -988,40 +1072,17 @@ def _development_benchmarks(root: Path) -> list[dict[str, Any]]:
                     )
                 )
 
-    for split, base, cases in (
-        ("r4-c", "runs/agent-dev-20261115-r4-C", "D01–D05"),
-        ("e0", "runs/agent-dev-20261116-e0-C-e2", "D06–D10"),
+    for split, base, cohort in (
+        ("r4-c", "runs/agent-dev-20261115-r4-C", "D01-D05"),
+        ("e0", "runs/agent-dev-20261116-e0-C-e2", "D06-D10"),
     ):
-        scorecard = _record(root, f"{base}/scorecard.json")
-        if scorecard.get("schema") != "agent-dev-scorecard-v1":
-            continue
-        groups = _object(scorecard.get("groups"))
-        for mode in ("single", "repair-3"):
-            group = _object(_object(groups.get(f"model/{mode}")).get("all"))
-            counts = _paired_counts(group.get("solved"), group.get("scored"))
-            if counts:
-                row = _benchmark(
-                    f"agent-{split}-{mode}",
-                    f"Agent {cases} · {mode}",
-                    "agent",
-                    f"Solved instances on development cases {cases}.",
-                    "Agent development scorecard",
-                    counts,
-                    "sft-1b",
-                )
-                row.update(split=cases, condition=mode)
-                if diagnostics := _agent_diagnostics(group, counts):
-                    row["diagnostics"] = diagnostics
-                instances = _object(_object(group.get("funnel")).get("per_instance"))
-                if (total := _count(instances.get("instances"))) is not None and total:
-                    funnel = {
-                        key: value
-                        for key in FUNNEL_FIELDS
-                        if (value := _count(instances.get(key))) is not None and value <= total
-                    }
-                    if funnel.get("solved") == counts["passed"] and len(funnel) > 2:
-                        row["funnel"] = funnel
-                rows.append(row)
+        cases = cohort.replace("-", "–")
+        baseline = _record(root, f"{base}/scorecard.json")
+        rows.extend(_agent_benchmarks(baseline, split, cases, "sft-1b"))
+        candidate = _record(root, f"{AGENT_E1}/{cohort}/scorecard.json")
+        comparison = _record(root, f"{AGENT_E1}/{cohort}-comparison.json")
+        if _agent_e1_match(comparison, baseline, candidate):
+            rows.extend(_agent_benchmarks(candidate, f"e1-{cohort.lower()}", cases, "sft-1c"))
     return rows
 
 

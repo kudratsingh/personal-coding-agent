@@ -26,12 +26,15 @@ python3 -m observability.console --project-root /path/to/project-checkout --port
   values when raw curves are unavailable.
 - **Diagnostics** shows training and validation loss, gradient norm, learning rate,
   token throughput, and update duration for a selected run. Use the window selector
-  to inspect recent retained values. The summaries show their sample counts.
+  to inspect recent retained values. The slowest recorded steps show their duration relative
+  to the window median and throughput or gradient readings from the same step.
 - **Architecture** explains tensor shapes, the tied embedding, parameter counts,
-  and the training, inference, and sandbox pipelines. The inference estimator
-  shows how weight and KV-buffer memory change with batch size and precision.
+  and the training, inference, and sandbox pipelines. The tensor explorer covers full
+  sequences, cached prefill, and single-token decode. The inference estimator shows
+  how weight and KV-buffer memory change with batch size and precision.
 - **Evaluation and data** show exact denominators, individual Wilson intervals for
   greedy scores, edit and repair funnels, failure classes, and per-attempt resource use.
+  Select a cohort and edit budget to compare strictly matched Run 1b and Run 1c results.
   Data views show the agent mix by supervised loss tokens and verified artifact digest prefixes.
 - **Observability** shows saved launch outcomes, planned time and cost by stage,
   recorded spend, and readiness gates. Saved generation probes show batch throughput,
