@@ -398,6 +398,7 @@ def admit(root: Path, plan: Any) -> dict[str, Any]:
                         "candidate document",
                     )
                     _document_rights(row, allowed, repositories, owners)
+                    index.add_source_row(row["source_sha256"], row["source_row"])
                     piece = tokens[offset : offset + length]
                     digest = document_sha256(piece)
                     full = _positive(row["full_tokens"], "uncut document token count")

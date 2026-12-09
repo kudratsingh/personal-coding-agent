@@ -82,6 +82,10 @@ Each candidate row is in shard order. It has `fingerprint`, `domain`,
 `owners` and must match the hash approved for the Python sources. Repository
 and owner comparisons are case-insensitive. The raw-source classification,
 including an explicit header's precedence, belongs to source review.
+Each container hash and source row number may appear only once, even when two
+entries have different fingerprints. Before real admission, verify the join
+from each candidate source row to its full-document fingerprints and confirm
+that the prior fingerprints cover all admitted Run B documents.
 
 Before admission, obtain a separate
 `continuation-contamination-receipt-v1` with `kind`, `candidate_sha256`,

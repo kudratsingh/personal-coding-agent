@@ -110,6 +110,8 @@ class FingerprintIndex:
               PRIMARY KEY(kind, digest, scope)) WITHOUT ROWID;
             CREATE TABLE near(band INTEGER NOT NULL, part INTEGER NOT NULL, digest TEXT NOT NULL,
               scope TEXT NOT NULL, PRIMARY KEY(band, part, digest, scope)) WITHOUT ROWID;
+            CREATE TABLE source_rows(container BLOB NOT NULL, row_number TEXT NOT NULL,
+              PRIMARY KEY(container, row_number)) WITHOUT ROWID;
             """
         )
 
@@ -130,6 +132,14 @@ class FingerprintIndex:
                 "INSERT OR IGNORE INTO near VALUES (?, ?, ?, ?)",
                 ((band, (numeric >> band) & 0xFFFF, value.simhash64, scope) for band in _BANDS),
             )
+
+    def add_source_row(self, container_sha256: str, row_number: int) -> None:
+        result = self._db.execute(
+            "INSERT OR IGNORE INTO source_rows VALUES (?, ?)",
+            (bytes.fromhex(container_sha256), str(row_number)),
+        )
+        if result.rowcount != 1:
+            raise ValueError("candidate repeats a source container row")
 
     def overlaps(self, value: Fingerprint) -> set[str]:
         result = {

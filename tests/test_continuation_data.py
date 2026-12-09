@@ -232,6 +232,45 @@ def test_verified_admission_matches_worker_contract(tmp_path: Path) -> None:
     }
 
 
+def test_repeated_container_row_is_rejected_with_distinct_fingerprints(tmp_path: Path) -> None:
+    plan, candidates = _valid(tmp_path)
+    ids = [17, 21]
+    path = tmp_path / "second-web.bin"
+    sidecar = write_shard(path, [ids], vocab_size=257, tokenizer_hash=TOK, bos_id=256)
+    digest = _token_digest(ids)
+    plan["shards"].insert(
+        1,
+        {
+            "domain": "web",
+            "path": path.name,
+            "tokens": 3,
+            "sha256": file_sha256(path),
+            "manifest_sha256": file_sha256(sidecar),
+        },
+    )
+    plan["tokens"]["web"] += 3
+    candidates.insert(
+        1,
+        {
+            **candidates[0],
+            "fingerprint": asdict(
+                fingerprint("A violet cloud", domain="web", tokens_sha256=digest)
+            ),
+            "shard_tokens_sha256": digest,
+        },
+    )
+    plan["candidates"] = _row_set(tmp_path, "candidates.jsonl", candidates)
+    _update_scan(tmp_path, plan)
+    with pytest.raises(ValueError, match="repeats a source container row"):
+        admit(tmp_path, plan)
+
+    # The same authored documents qualify when their source row identities are unique.
+    candidates[1]["source_row"] += 1
+    plan["candidates"] = _row_set(tmp_path, "candidates.jsonl", candidates)
+    _update_scan(tmp_path, plan)
+    assert admit(tmp_path, plan)["tokens"] == {"web": 6, "python": 4}
+
+
 @pytest.mark.parametrize("scope", ["prior", "protected"])
 def test_full_document_overlap_blocks_admission(tmp_path: Path, scope: str) -> None:
     plan, candidates = _valid(tmp_path)
