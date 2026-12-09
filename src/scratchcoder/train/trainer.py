@@ -92,7 +92,15 @@ class Trainer:
         tokenizer_hash: str,
         device: str = "cpu",
         validation: dict[str, tuple[ValidationWindow, ...]] | None = None,
+        parent_checkpoint_path: Path | None = None,
+        parent_checkpoint_sha256: str | None = None,
     ) -> None:
+        if config.parent_checkpoint is None and (
+            parent_checkpoint_path is not None or parent_checkpoint_sha256 is not None
+        ):
+            raise ValueError("parent checkpoint verification requires a configured parent")
+        if parent_checkpoint_path is not None and parent_checkpoint_sha256 is None:
+            raise ValueError("a relocated parent checkpoint requires its expected SHA-256")
         self.config, self.loader = config, loader
         self.validation = dict(validation or {})
         if bool(self.validation) != bool(config.train.validation_interval):
@@ -121,7 +129,16 @@ class Trainer:
         )
         parent_run: str | None = None
         if config.parent_checkpoint:
-            parent = torch.load(config.parent_checkpoint, map_location="cpu", weights_only=True)
+            parent_path = parent_checkpoint_path or Path(config.parent_checkpoint)
+            with parent_path.open("rb") as stream:
+                if parent_checkpoint_sha256 is not None:
+                    if (
+                        hashlib.file_digest(stream, "sha256").hexdigest()
+                        != parent_checkpoint_sha256
+                    ):
+                        raise ValueError("parent checkpoint differs from its expected SHA-256")
+                    stream.seek(0)
+                parent = torch.load(stream, map_location="cpu", weights_only=True)
             if parent["config"]["model"] != asdict(config.model):
                 raise ValueError("parent checkpoint architecture differs")
             if parent["tokenizer_hash"] != tokenizer_hash:
