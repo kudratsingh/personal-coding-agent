@@ -11,7 +11,8 @@ through the normal edit parser, and the pair has distinct proposed targets.
 The preparation request sets minimum family and workflow counts and a maximum
 number of rows per identifier-canonicalized AST shape.
 
-The output is marked as ungraded candidates. Before admission, independently
+The output uses a candidate record schema that the SFT row loader rejects.
+Before admission, independently
 verify the previous error and both repairs against the case contracts. Run
 public, correctness and preservation checks on the intended repair. Cross
 the repairs and require each to fail the other's correctness checks so a

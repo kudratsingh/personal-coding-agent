@@ -1,11 +1,14 @@
 import json
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from scratchcoder.agent.synth.contrast import Contrast, Variant, build_candidates, build_pair
 from scratchcoder.data.chat import extract_program
+from scratchcoder.data.sft import read_rows
+from tools.prepare_agent_repair_contrasts import write_candidates
 
 
 class Codec:
@@ -103,3 +106,14 @@ def test_candidates_are_marked_ungraded_with_counterfactual_checks() -> None:
     assert report["status"] == "ungraded_candidates"
     assert any("opposite repair" in check for check in report["required_checks"])
     assert "thresholds.py" in json.dumps(report)
+
+
+def test_candidate_files_refuse_normal_training_load(tmp_path: Path) -> None:
+    codec = Codec()
+    pair, _ = build_pair(_contrast(), codec, codec)
+    candidate = tmp_path / "candidates.jsonl"
+    write_candidates(candidate, pair)
+    parsed = [json.loads(line) for line in candidate.read_text().splitlines()]
+    assert [record["row"]["id"] for record in parsed] == [row.id for row in pair]
+    with pytest.raises(ValueError, match="invalid SFT row"):
+        list(read_rows(candidate))

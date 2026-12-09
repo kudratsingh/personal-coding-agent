@@ -5,14 +5,23 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 from scratchcoder.agent.synth.contrast import Contrast, Variant, build_candidates
 from scratchcoder.common.records import atomic_json
-from scratchcoder.data.sft import write_rows
+from scratchcoder.data.sft import SFTRow, row_json
 from scratchcoder.tokenizer.bpe import ByteBPE
 from scratchcoder.tokenizer.bulk import FastEncoder
 from tools.verifier_scan import guard
+
+
+def write_candidates(path: Path, rows: Iterable[SFTRow]) -> None:
+    """Publish inert candidates that the training row loader refuses."""
+    with path.open("x", encoding="utf-8") as stream:
+        for row in rows:
+            record = {"schema": "agent-repair-candidate-v1", "row": row_json(row)}
+            stream.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def main() -> int:
@@ -49,7 +58,7 @@ def main() -> int:
     args.out.mkdir(mode=0o700)
     metadata["spec_sha256"] = hashlib.sha256(data).hexdigest()
     metadata["tokenizer_sha256"] = hashlib.sha256(args.tokenizer.read_bytes()).hexdigest()
-    write_rows(args.out / "candidates.jsonl", rows)
+    write_candidates(args.out / "candidates.jsonl", rows)
     atomic_json(args.out / "manifest.json", metadata)
     return 0
 
