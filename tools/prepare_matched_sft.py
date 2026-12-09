@@ -7,9 +7,11 @@ It does not start training, fetch data, or change the historical inputs.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,14 +22,61 @@ from scratchcoder.data.sft import fits, loss_tokens, row_from_json
 STAGES = ("first_sft", "agent_sft")
 SHA256 = re.compile(r"[a-f0-9]{64}")
 EXCLUDED_NAMES = {"heldout", "heldout-results", "holdout", "pool-test", "sealed", "seals"}
+SEALED_FILENAMES = {"test.jsonl", "holdout.jsonl", "rl_only.jsonl"}
+TEST_WORD = re.compile(r"(?<![a-z0-9])tests?(?![a-z0-9])")
 
 
-def _local(path: Path) -> Path:
+def _sealed_component(part: str) -> bool:
+    name = part.lower()
+    return name in EXCLUDED_NAMES or name.startswith(("sealed-", "pool-test-", "heldout-"))
+
+
+def _sealed_filename(part: str) -> bool:
+    name = part.lower()
+    return (
+        _sealed_component(name)
+        or name in SEALED_FILENAMES
+        or fnmatch.fnmatchcase(name, "eval-*-test-*")
+        or any(word in name for word in ("holdout", "rl_only", "rl-only"))
+        or TEST_WORD.search(name) is not None
+    )
+
+
+def _sealed_sibling(path: Path) -> bool:
+    """Check protected aliases by inode without opening any file."""
+    try:
+        identity = path.stat()
+    except FileNotFoundError:
+        return False
+    if identity.st_nlink <= 1 or not stat.S_ISREG(identity.st_mode):
+        return False
+    for sibling in path.parent.iterdir():
+        if not _sealed_filename(sibling.name):
+            continue
+        try:
+            other = sibling.stat()
+        except FileNotFoundError:
+            continue
+        if (identity.st_dev, identity.st_ino) == (other.st_dev, other.st_ino):
+            return True
+    return False
+
+
+def _local(path: Path, *, input_file: bool = False) -> Path:
     resolved = path.resolve()
-    for item in (*path.parts, *resolved.parts):
-        name = item.lower()
-        if name in EXCLUDED_NAMES or name.startswith(("sealed-", "pool-test-", "heldout-")):
-            raise ValueError(f"sealed or held-out path refused: {path.name}")
+    if (
+        any(
+            _sealed_component(part) or "holdout" in part.lower()
+            for part in (*path.parts, *resolved.parts)
+        )
+        or input_file
+        and (
+            _sealed_filename(path.name)
+            or _sealed_filename(resolved.name)
+            or _sealed_sibling(resolved)
+        )
+    ):
+        raise ValueError(f"sealed or held-out path refused: {path.name}")
     return resolved
 
 
@@ -40,7 +89,7 @@ def _bound(root: Path, record: dict[str, Any]) -> tuple[bytes, str]:
     expected = record["sha256"]
     if relative.is_absolute() or ".." in relative.parts or not SHA256.fullmatch(expected):
         raise ValueError("invalid artifact binding")
-    path = _local(root / relative)
+    path = _local(root / relative, input_file=True)
     if not path.is_relative_to(root):
         raise ValueError("artifact escaped the input root")
     data = path.read_bytes()
@@ -91,7 +140,7 @@ def _rows(data: bytes, denied: set[str], sequence_length: int) -> tuple[bytes, d
 
 def prepare(root: Path, spec_path: Path, output: Path) -> dict[str, Any]:
     root = _local(root)
-    spec_data = _local(spec_path).read_bytes()
+    spec_data = _local(spec_path, input_file=True).read_bytes()
     spec = json.loads(spec_data)
     output = _local(output)
     if spec["schema"] != "matched-sft-input-request-v1" or set(spec["stages"]) != set(STAGES):

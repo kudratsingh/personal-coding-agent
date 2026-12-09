@@ -72,3 +72,47 @@ def test_refuses_unreviewed_input_changes_and_agent_overlap(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="digest mismatch"):
         prepare(tmp_path, spec, output)
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("filename", "alias"),
+    [
+        ("test.jsonl", None),
+        ("holdout.jsonl", None),
+        ("rl_only.jsonl", None),
+        ("eval-base-test-greedy.jsonl", None),
+        ("test.jsonl", "symlink"),
+        ("test.jsonl", "hardlink"),
+    ],
+)
+def test_refuses_protected_inputs_before_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, alias: str | None
+) -> None:
+    spec = _inputs(tmp_path)
+    protected = tmp_path / filename
+    pin = _bound(protected, b"{}\n")
+    if alias is not None:
+        alias_path = tmp_path / "evidence-alias.json"
+        if alias == "symlink":
+            alias_path.symlink_to(protected)
+        else:
+            alias_path.hardlink_to(protected)
+        pin["path"] = alias_path.name
+    review_path = tmp_path / "review.json"
+    review = json.loads(review_path.read_bytes())
+    review["evidence"]["reviewed"] = pin
+    request = json.loads(spec.read_bytes())
+    request["review"] = _bound(review_path, json.dumps(review).encode())
+    spec.write_text(json.dumps(request))
+
+    read_bytes = Path.read_bytes
+
+    def checked_read(path: Path) -> bytes:
+        assert not path.samefile(protected), "protected split content was opened"
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", checked_read)
+    output = tmp_path / "out"
+    with pytest.raises(ValueError, match="sealed or held-out path refused"):
+        prepare(tmp_path, spec, output)
+    assert not output.exists()
