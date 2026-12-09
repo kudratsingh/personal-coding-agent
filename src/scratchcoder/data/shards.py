@@ -84,8 +84,12 @@ class TokenShard:
         tokenizer_hash: str,
         vocab_size: int | None = None,
         bos_id: int | None = None,
+        manifest_sha256: str | None = None,
     ) -> None:
-        metadata = json.loads(path.with_suffix(path.suffix + ".json").read_text())
+        manifest = path.with_suffix(path.suffix + ".json").read_bytes()
+        if manifest_sha256 is not None and hashlib.sha256(manifest).hexdigest() != manifest_sha256:
+            raise ValueError("shard sidecar differs from its expected SHA-256")
+        metadata = json.loads(manifest.decode("utf-8"))
         required = {"version", "dtype", "vocab_size", "tokenizer_hash", "sha256", "documents"}
         if (
             not isinstance(metadata, dict)
