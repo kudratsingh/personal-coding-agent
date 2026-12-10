@@ -73,16 +73,20 @@ from tools.rehearsal_binding import r2_credentials
 from tools.rehearsal_ops import ObjectStore, head_sha256
 
 RUN_ROOT = "posttrain-runs"
-RUNS = ("1", "1b", "2", "1c")
+CLEAN_1B = "clean-1b"
+PINNED_RUNTIME_RUNS = ("1c", CLEAN_1B)
+RUNS = ("1", "1b", "2", *PINNED_RUNTIME_RUNS)
 """The post-training runs this code drives: run 1 (probe, ARC, evaluation, SFT, screening),
 run 1b (the SFT re-run after run 1's weights failed the format gate: probe, SFT, the format
 gate, ARC, evaluation and screening of the new SFT weights), run 2 (RL with the Mac in the
-loop, the more-SFT control and their evaluation) and run 1c (agent SFT from run 1b's SFT
-weights: probe, one SFT pass, the format gate and a greedy evaluation of the final weights)."""
-ESTIMATE_STOP_RUNS = ("2", "1c")
+loop, the more-SFT control and their evaluation), run 1c (agent SFT from run 1b's SFT
+weights: probe, one SFT pass, the format gate and a greedy evaluation of the final weights),
+and the clean first SFT control (the dev-loss-selected weights and dev-only evaluation)."""
+ESTIMATE_STOP_RUNS = ("2", *PINNED_RUNTIME_RUNS)
 """The runs whose limits carry an estimate and the stop at 120% of it (``RUN2_LIMIT_KEYS``):
 run 2's estimate is fixed at the owner's gate, run 1c's when its training rows are bound
-(``posttrain_approved.bind_run1c``). Runs 1 and 1b stop at their ceiling."""
+(``posttrain_approved.bind_run1c``) and the clean first control's in its approval packet.
+Runs 1 and 1b stop at their ceiling."""
 ABSOLUTE_LIFETIME_SECONDS = 60_000
 """The in-Pod timer's absolute cap (``pod_self_destruct.ABSOLUTE_DEADLINE_SECONDS``)."""
 SELF_DESTRUCT_MARGIN_SECONDS = 180

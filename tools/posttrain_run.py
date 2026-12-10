@@ -91,7 +91,7 @@ from scratchcoder.common.config import ModelConfig, RunConfig, TrainConfig, fini
 from scratchcoder.common.logging import sanitize
 from scratchcoder.common.records import git_state, utc_now
 from scratchcoder.data import chat
-from scratchcoder.data.sft import SFTLoader, SFTRow, read_rows
+from scratchcoder.data.sft import SFTLoader, SFTRow, loss_tokens, read_rows
 from scratchcoder.data.shards import file_sha256
 from scratchcoder.engine.benchmark import benchmark_generation
 from scratchcoder.engine.generation import Completion, generate_batch
@@ -123,7 +123,7 @@ from scratchcoder.tokenizer.bulk import FastEncoder
 from scratchcoder.train.pilot import PilotStop
 from scratchcoder.train.trainer import Trainer, synchronized_time, training_device
 from scratchcoder.train.validation import assistant_loss, token_weighted_loss
-from tools import posttrain_binding, posttrain_ops
+from tools import posttrain_binding, posttrain_clean_control, posttrain_ops
 from tools.gpu_pilot import check_termination_guarantee
 from tools.pilot_preflight import hardware_description
 from tools.posttrain_image import check_image_record
@@ -285,7 +285,7 @@ SFT_SPECIAL_KEYS = {"special_rows_init", "special_rows_seed", "special_rows_lr_s
 embedding as it always did."""
 RUN1C = "1c"
 RUN1C_SFT_KEYS = {"planned_updates", "kept_weights", "parent_dev_loss"}
-"""Run 1c's SFT has these too, and no other run's does: the planned update count written out
+"""The pinned-runtime SFT specifications add the planned update count written out
 (it must equal the one ``train_rows``, ``passes`` and the batch derive), which weights the
 stage keeps (``KEPT_WEIGHTS``) and whether it measures the parent's dev loss before the first
 update (update 0)."""
@@ -420,7 +420,7 @@ def check_runtime_preflight(receipt: Mapping[str, Any], spec: Specification) -> 
     here, so a moved image tag stops the launch before the worker starts."""
     record = receipt.get("runtime_preflight")
     if not isinstance(record, Mapping):
-        raise ValueError("run 1c's receipt carries no runtime measured before launch")
+        raise ValueError(f"run {spec.run}'s receipt carries no runtime measured before launch")
     expected = dict(spec.raw["runtime"]["expected"])
     if record.get("expected") != expected:
         raise ValueError("the receipt's runtime check expected another runtime")
@@ -429,7 +429,9 @@ def check_runtime_preflight(receipt: Mapping[str, Any], spec: Specification) -> 
         expected, record.get("bootstrap"), preflight if isinstance(preflight, Mapping) else {}
     )
     if differ or record.get("mismatched") != [] or record.get("status") != "passed":
-        raise ValueError(f"the Pod's runtime is not run 1c's: {differ or record.get('mismatched')}")
+        raise ValueError(
+            f"the Pod's runtime is not run {spec.run}'s: {differ or record.get('mismatched')}"
+        )
 
 
 def check_launch_commit(receipt: Mapping[str, Any]) -> str:
@@ -890,12 +892,21 @@ class Specification:
         ``allow_gate_nulls`` (the cost projection of the tracked template only)."""
         if isinstance(raw, dict) and raw.get("run") == "2":
             return cls._from_run2(raw, allow_gate_nulls=allow_gate_nulls)
-        runtime = isinstance(raw, dict) and raw.get("run") == RUN1C
-        top = _exact(raw, TOP_KEYS | ({"runtime"} if runtime else set()), "the specification")
+        run = raw.get("run") if isinstance(raw, dict) else None
+        runtime = run in posttrain_ops.PINNED_RUNTIME_RUNS
+        clean_1b = run == posttrain_ops.CLEAN_1B
+        clean_keys = {"control_request_sha256", "sft_loader", "sft_validation"}
+        top = _exact(
+            raw,
+            TOP_KEYS | ({"runtime"} if runtime else set()) | (clean_keys if clean_1b else set()),
+            "the specification",
+        )
         if top["schema_version"] != SCHEMA_VERSION or top["kind"] != SPECIFICATION_KIND:
             raise ValueError("not a post-training run specification of this schema")
         if top["run"] not in posttrain_ops.RUNS:
             raise ValueError(f"unknown post-training run {top['run']!r}")
+        if clean_1b:
+            posttrain_clean_control.check_clean_1b(top)
         run1c = top["run"] == RUN1C
         placeholders = run1c_placeholders(top) if run1c else []
         unbound = set(placeholders) - (set(RUN1C_ESTIMATE_FIELDS) if allow_gate_nulls else set())
@@ -945,7 +956,7 @@ class Specification:
             top["sft"],
             SFT_KEYS
             | (SFT_SPECIAL_KEYS if special else set())
-            | (RUN1C_SFT_KEYS if run1c else set()),
+            | (RUN1C_SFT_KEYS if runtime else set()),
             "sft",
         )
         if special:
@@ -973,7 +984,7 @@ class Specification:
         _positive(sft["reference_slots_per_second"], "sft.reference_slots_per_second")
         if sft["sequence_length"] > model.context:
             raise ValueError("SFT rows must fit the model context")
-        if run1c:
+        if runtime:
             per_update = sft["batch_size"] * sft["accumulation_steps"]
             derived_updates = -(-sft["train_rows"] * sft["passes"] // per_update)
             if _count(sft["planned_updates"], "sft.planned_updates") != derived_updates:
@@ -1020,13 +1031,16 @@ class Specification:
                 gate_seen = True
         if gated and [stage.kind for stage in stages].count("format-gate") != 1:
             raise ValueError("a specification gates its SFT weights with one format-gate stage")
-        if top["run"] in ("1b", RUN1C) and not gated:
+        if (top["run"] == "1b" or runtime) and not gated:
             raise ValueError(
                 f"run {top['run']}'s SFT weights go through the format gate before any use"
             )
-        r2 = _exact(top["r2"], {"storage_cap_usd_per_month"}, "r2")
+        r2_keys = {"storage_cap_usd_per_month"}
+        if clean_1b:
+            r2_keys.add("incremental_artifact_cap_bytes")
+        r2 = _exact(top["r2"], r2_keys, "r2")
         _positive(r2["storage_cap_usd_per_month"], "r2.storage_cap_usd_per_month")
-        if run1c:
+        if runtime:
             check_runtime_section(top["runtime"])
         return cls(
             run=top["run"],
@@ -1565,7 +1579,7 @@ def check_readiness(
         cost_stop_usd=derived.worker_cost_stop_usd,
         quoted_total_hourly=derived.quoted_total_hourly,
     )
-    if spec.run == RUN1C:
+    if spec.run in posttrain_ops.PINNED_RUNTIME_RUNS:
         check_launch_commit(receipt)  # The operator's launch commit, checked on the Pod.
         check_runtime_preflight(receipt, spec)  # The image's runtime, before the worker.
         # The tag named the pinned digests just before the create request.
@@ -1997,6 +2011,12 @@ class PosttrainWorker(Worker):
         self.report["latest_export"] = f"exports/{label}"
         self.write_json(staging / "record.json", self.report)
         names.append("record.json")
+        artifact_cap = self.plan.r2.get("incremental_artifact_cap_bytes")
+        if artifact_cap is not None:
+            sizes = sum(path.stat().st_size for path in staging.iterdir())
+            held = sum(artifact["bytes"] for artifact in self.artifacts)
+            if sizes + held + posttrain_ops.REPORT_MAX_BYTES > artifact_cap:
+                raise PilotStop("incremental_artifact_cap")
         staging.replace(directory)
         rows = [(name, directory / name, file_sha256(directory / name)) for name in names]
         self.label_files[label] = rows
@@ -2282,6 +2302,25 @@ class PosttrainWorker(Worker):
             name: list(read_rows(self.inputs[name])) for name in stage.settings["dev"]
         }
         warmup = max(1, round(float(settings["warmup_fraction"]) * updates))
+        if self.plan.run == posttrain_ops.CLEAN_1B:
+            actual = {
+                "signature_sha256": loader.signature,
+                "order_sha256": loader.order_sha256,
+                "updates": updates,
+                "warmup_updates": warmup,
+                "rows_per_update": loader.rows_per_update,
+                "masked_padding_rows_final_update": (
+                    loader.planned_rows - len(rows) * int(settings["passes"])
+                ),
+                "loss_tokens_per_pass": sum(loss_tokens(row) for row in rows),
+                "total_loss_tokens": loader.total_targets,
+            }
+            if self.plan.raw["sft_loader"] != actual:
+                raise ValueError("the clean 1b loader differs from the approved order and budget")
+            if self.plan.raw["sft_validation"] != {
+                name: sum(loss_tokens(row) for row in part) for name, part in dev.items()
+            }:
+                raise ValueError("the clean 1b dev loss token counts differ from their pins")
         parent = self.checkpoint_path(stage.settings["parent"])
         config = RunConfig(
             model=self.plan.model,
@@ -2881,10 +2920,10 @@ def run_extra(
     against its specification before that stage. A run-1c receipt without the image is
     refused, so the run cannot start without that record."""
     extra = dict(base)
-    if spec.run == RUN1C:
+    if spec.run in posttrain_ops.PINNED_RUNTIME_RUNS:
         image = receipt.get("pod_image")
         if not isinstance(image, str) or not image:
-            raise ValueError("run 1c's readiness receipt names no Pod image (pod_image)")
+            raise ValueError(f"run {spec.run}'s readiness receipt names no Pod image (pod_image)")
         extra["environment"] = environment_record(image=image)
         extra["runtime"] = runtime()
     return extra
@@ -2962,7 +3001,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     smoke_parser = commands.add_parser("smoke", help="run 1 or 2 end to end on tiny fixtures, CPU")
     smoke_parser.add_argument("--output", type=Path, required=True)
     smoke_parser.add_argument(
-        "--run", choices=posttrain_ops.RUNS, default="1", help="1 (default), 1b, 2 or 1c"
+        "--run", choices=("1", "1b", "2", RUN1C), default="1", help="1 (default), 1b, 2 or 1c"
     )
     args = parser.parse_args(argv)
     if args.command == "smoke":

@@ -76,6 +76,18 @@
 
 ## Verification
 
+The clean first SFT control uses its own worker specification. Its approval packet is
+projected onto the exact training recipe and the four registered greedy dev and public
+benchmark jobs. The worker verifies the projection, loader order and loss-token budget
+before initializing training. It preserves the first quarter at minimum dev loss, including
+when a later quarter ties. Input validation, runtime checks, shutdown controls and the
+format gate apply before a subsequent stage may use the selected weights. The launch
+packet and execution authority stay separate.
+
+- Clean control projection, fixed training schedule, earliest tie, cost guards and
+  artifact cap exercised with mocks in
+  [tests/test_posttrain_clean_control.py](../../tests/test_posttrain_clean_control.py).
+
 - Worker, stops and gates: [tests/test_posttrain_run.py](../../tests/test_posttrain_run.py).
 - Run 1b's specification, parser rules, gate stage and run 2's refusal of weights without a passing gate record: [tests/test_posttrain_run1b.py](../../tests/test_posttrain_run1b.py); into the supervisor and the watchdog with the gate passing and failing: [tests/test_posttrain_run1b_integration.py](../../tests/test_posttrain_run1b_integration.py); its runbook: [tests/test_posttrain_run1b_runbook.py](../../tests/test_posttrain_run1b_runbook.py).
 - End to end into the supervisor and the watchdog, the probe stop, refused labels and the idle rule: [tests/test_posttrain_integration.py](../../tests/test_posttrain_integration.py).

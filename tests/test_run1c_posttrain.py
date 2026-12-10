@@ -230,7 +230,7 @@ def test_run_1c_floors_are_the_standing_rule_over_the_four_measured_hosts() -> N
 def test_the_readiness_receipt_the_supervisor_and_the_ops_know_run_1c() -> None:
     assert APPROVED_CHECKS["1c"] is posttrain_approved.check_run1c
     assert MAC_COPIES["1c"] == ("sft-weights",)
-    assert posttrain_ops.RUNS == ("1", "1b", "2", "1c")
+    assert posttrain_ops.RUNS[:4] == ("1", "1b", "2", "1c")
     assert posttrain_ops.run_prefix("1c", "pod1") == "posttrain-runs/1c/pod1/"
     assert not set(REHEARSAL_RUNS) & set(posttrain_ops.RUNS)
     (run,) = [action for action in pilot_supervisor.build_parser()._actions if action.dest == "run"]
