@@ -66,6 +66,7 @@ from tools.posttrain_approved import (
     check_run2,
     run1c_image_references,
 )
+from tools.posttrain_clean_control import check_clean_1b
 from tools.posttrain_image import check_image_record
 from tools.posttrain_run import (
     RUNTIME_CHECK_KIND,
@@ -84,11 +85,18 @@ MAC_COPIES = {
     "1b": ("b-mixed-final",),
     "2": ("sft-weights",),
     "1c": ("sft-weights",),
+    posttrain_ops.CLEAN_1B: ("b-mixed-final",),
 }
 """The inputs the Mac must hold its own pinned copy of before the Pod exists: run 1's three
 parent checkpoints, run 1b's one (run B's ``mixed-final``), run 2's SFT weights (the
 selected checkpoint that passed the format gate) and run 1c's parent (run 1b's SFT weights)."""
-APPROVED_CHECKS = {"1": check_run1, "1b": check_run1b, "2": check_run2, "1c": check_run1c}
+APPROVED_CHECKS = {
+    "1": check_run1,
+    "1b": check_run1b,
+    "2": check_run2,
+    "1c": check_run1c,
+    posttrain_ops.CLEAN_1B: check_clean_1b,
+}
 DEFAULT_HEARTBEAT = "/workspace/posttrain-run/heartbeat.json"
 """The worker's heartbeat on the Pod (its ``--output``), which the in-Pod timer must watch."""
 
@@ -156,9 +164,18 @@ def build_receipt(
     created_at = time.time() if now is None else now
     spec = Specification.load(specification)
     APPROVED_CHECKS[spec.run](spec.raw)  # Run 2 also refuses any gate value still null.
+    pinned_runtime = spec.run in posttrain_ops.PINNED_RUNTIME_RUNS
     gate_record = check_sft_gate_file(spec, sft_gate)
     bound = posttrain_binding.load_binding(binding, expected_sha256=binding_sha256)
     posttrain_binding.require_specification(bound, spec.raw)
+    if spec.run == posttrain_ops.CLEAN_1B and (
+        bound["run"] != spec.run
+        or bound["binder"]["git_commit"] != launch_commit
+        or bound["specification"]["sha256"] != file_sha256(specification)
+    ):
+        raise ValueError(
+            "clean 1b input binding names a different launch revision or specification"
+        )
     pod_identity = PodIdentity.from_dict(_load(identity))
     policy_value = _load(policy)
     if policy_value.get("billing_started_at_unix") not in (None, billing_origin_unix):
@@ -182,14 +199,20 @@ def build_receipt(
     )
     image = connection_value.get("image")
     launch_record: dict[str, Any] | None = None
-    if spec.run == "1c":
+    if pinned_runtime:
         if not isinstance(image, str) or not image:
-            raise ValueError("the Pod connection record names no container image (run 1c needs it)")
+            raise ValueError(
+                f"the Pod connection record names no container image (run {spec.run} needs it)"
+            )
         allowed = run1c_image_references(spec.raw["runtime"]["image"])
         if image not in allowed:
-            raise ValueError(f"the Pod runs {image}, not run 1c's image ({sorted(allowed)})")
+            raise ValueError(
+                f"the Pod runs {image}, not run {spec.run}'s image ({sorted(allowed)})"
+            )
         if launch_commit is None or launch_check is None:
-            raise ValueError("run 1c needs --launch-commit and the Pod's launch-check.json")
+            raise ValueError(
+                f"run {spec.run} needs --launch-commit and the Pod's launch-check.json"
+            )
         launch_record = _load(launch_check)
         runtime_check = runtime_check or identity.with_name("runtime-check.json")
         image_check = image_check or identity.with_name("image-check.json")
@@ -221,7 +244,7 @@ def build_receipt(
     ):
         raise ValueError("the A40 preflight has not completed on cuda:0")
     runtime_record: dict[str, Any] | None = None
-    if spec.run == "1c":
+    if pinned_runtime:
         assert runtime_check is not None
         measured_runtime = _load(runtime_check)
         if measured_runtime.get("kind") != RUNTIME_CHECK_KIND:
@@ -231,7 +254,9 @@ def build_receipt(
         measured_preflight = preflight_runtime(preflight_report)
         differ = runtime_preflight_mismatches(expected, bootstrap, measured_preflight)
         if differ:
-            raise ValueError(f"the Pod's runtime is not run 1c's ({expected}): {differ} differ")
+            raise ValueError(
+                f"the Pod's runtime is not run {spec.run}'s ({expected}): {differ} differ"
+            )
         runtime_record = {
             "status": "passed",
             "expected": expected,
@@ -317,7 +342,7 @@ def build_receipt(
         receipt["bridge_timeouts"] = asdict(bridge)  # Run 2's derived wait bounds.
     if gate_record is not None:
         receipt["sft_format_gate"] = gate_record  # Run 2's weights passed the gate.
-    if spec.run == "1c":
+    if pinned_runtime:
         assert launch_check is not None
         receipt["pod_image"] = image  # The image the environment record names.
         receipt["launch_commit"] = launch_commit  # check_readiness checks both below.
@@ -372,7 +397,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--sft-gate", type=Path, help="run 2: its SFT weights' passing format-gate record"
     )
-    parser.add_argument("--launch-commit", help="run 1c: the full 40-hex commit it launches from")
+    parser.add_argument("--launch-commit", help="full 40-hex commit of the pinned-runtime launch")
     parser.add_argument(
         "--launch-check",
         type=Path,

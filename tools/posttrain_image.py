@@ -38,6 +38,8 @@ from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from scratchcoder.common.records import atomic_json
+from tools.posttrain_clean_control import check_clean_1b
+from tools.posttrain_ops import CLEAN_1B, PINNED_RUNTIME_RUNS
 
 IMAGE_CHECK_KIND = "posttrain-image-check"
 IMAGE_CHECK_KEYS = frozenset(
@@ -232,8 +234,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         spec = json.loads(args.specification.read_text(encoding="utf-8"))
-        if not isinstance(spec, dict) or spec.get("run") != "1c":
-            raise ValueError("the image check is run 1c's: the specification is another run's")
+        if not isinstance(spec, dict) or spec.get("run") not in PINNED_RUNTIME_RUNS:
+            raise ValueError("the specification does not identify a pinned-runtime run")
+        if spec["run"] == CLEAN_1B:
+            check_clean_1b(spec)
         runtime = spec.get("runtime")
         record = check_image(runtime.get("image") if isinstance(runtime, dict) else None)
     except (OSError, ValueError) as error:

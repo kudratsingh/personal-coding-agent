@@ -29,9 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from tools.posttrain_approved import RUN1C_LAUNCH_BRANCH
+from tools.posttrain_clean_control import CLEAN_1B_LAUNCH_BRANCH
+from tools.posttrain_ops import CLEAN_1B
 
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+LAUNCH_BRANCHES = {"1c": RUN1C_LAUNCH_BRANCH, CLEAN_1B: CLEAN_1B_LAUNCH_BRANCH}
 
 
 def git(repo: Path, *args: str) -> str:
@@ -113,15 +116,17 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     write = commands.add_parser("write", help="archive the launch commit and write revision.json")
     write.add_argument("--launch-commit", required=True)
+    write.add_argument("--run", choices=LAUNCH_BRANCHES, default="1c")
     write.add_argument("--branch", required=True)
     write.add_argument("--remote", default="origin")
     write.add_argument("--output", type=Path, required=True)
     write.add_argument("--repo", type=Path, default=Path("."))
     args = parser.parse_args(argv)
     try:
-        if args.branch != RUN1C_LAUNCH_BRANCH:
+        expected_branch = LAUNCH_BRANCHES[args.run]
+        if args.branch != expected_branch:
             raise ValueError(
-                f"run 1c launches from {RUN1C_LAUNCH_BRANCH} only, not from {args.branch!r}"
+                f"run {args.run} launches from {expected_branch} only, not from {args.branch!r}"
             )
         record = write_revision(
             args.repo,

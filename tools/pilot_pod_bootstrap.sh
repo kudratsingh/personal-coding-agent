@@ -33,7 +33,7 @@
 # then the same revision, key and environment steps, an R2 round trip under the run's
 # posttrain-runs/ prefix, the pinned fetch and re-verification of every bound input
 # (tools.posttrain_binding), the CPU tests and the A40 preflight with its compile check:
-#   bash tools/pilot_pod_bootstrap.sh --mode posttrain --run 1|1b|2|1c --deadline-unix <unix> \
+#   bash tools/pilot_pod_bootstrap.sh --mode posttrain --run 1|1b|2|1c|clean-1b --deadline-unix <unix> \
 #        --lifetime-seconds 17820 --idle-seconds 900 --workspace /workspace/posttrain \
 #        --repo /workspace/repo --revision /workspace/revision.json \
 #        --archive /workspace/repo.tar.gz --r2-env /workspace/posttrain/r2-pod.env \
@@ -41,7 +41,7 @@
 #        --data-root /workspace/posttrain-inputs \
 #        --heartbeat /workspace/posttrain-run/heartbeat.json [--skip-tests]
 #
-# Run 1c also takes --launch-commit <40 hex> (and no other run does): after the revision check
+# Runs 1c and clean-1b require --launch-commit <40 hex>: after the revision check
 # the archive's own header (git archive records the commit it was written from) and the
 # shipped revision must both be that commit, and the extracted repository must hold exactly
 # the archive's files, byte for byte, in the archive's directories and with no symbolic link
@@ -131,7 +131,7 @@ case "$MODE" in
     fi
     ;;
   posttrain)
-    if [[ ! "$RUN" =~ ^[1-9][a-z]?$ || -z "$R2_ENV" || -z "$BINDING" || -z "$DATA_ROOT" \
+    if [[ ! "$RUN" =~ ^(1|1b|2|1c|clean-1b)$ || -z "$R2_ENV" || -z "$BINDING" || -z "$DATA_ROOT" \
           || ! "$BINDING_SHA256" =~ ^[0-9a-f]{64}$ || -z "$REVISION" || -z "$ARCHIVE" \
           || ! "$LIFETIME" =~ ^[1-9][0-9]*$ || ! "$IDLE" =~ ^[1-9][0-9]*$ \
           || -z "$HEARTBEAT" || -n "$INIT_KEY$INIT_SHA256$INIT_SIZE" ]]; then
@@ -140,11 +140,12 @@ case "$MODE" in
         "and --heartbeat, and no initialization" >&2
       exit 2
     fi
-    if [[ "$RUN" == "1c" && ! "$LAUNCH_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-      echo "run 1c needs --launch-commit <40 hex>: the full commit it launches from" >&2
-      exit 2
-    fi
-    if [[ "$RUN" != "1c" && -n "$LAUNCH_COMMIT" ]]; then
+    if [[ "$RUN" == "1c" || "$RUN" == "clean-1b" ]]; then
+      if [[ ! "$LAUNCH_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "run $RUN needs --launch-commit <40 hex>: the full commit it launches from" >&2
+        exit 2
+      fi
+    elif [[ -n "$LAUNCH_COMMIT" ]]; then
       echo "--launch-commit is run 1c's" >&2
       exit 2
     fi
@@ -430,9 +431,9 @@ if (major, minor) != (3, 12):
     sys.exit(4)
 PY
 
-# 2a. Run 1c: the runtime its specification pins (runtime.expected), measured before anything is
-#     installed or fetched, so a moved image tag stops here. The worker checks it again.
-if [[ "$RUN" == "1c" ]]; then
+# 2a. The pinned runtime is measured before installation or fetch. Clean 1b uses 1c's
+#     exact image and runtime pin. Its bound worker specification checks the same pin.
+if [[ "$RUN" == "1c" || "$RUN" == "clean-1b" ]]; then
   if ! python3 - "$REPO/configs/rehearsal-a40-s-post-1c.json" "$WORKSPACE/runtime-check.json" <<'PY'
 import json, os, platform, sys
 specification, target = sys.argv[1:3]
@@ -554,12 +555,16 @@ if [[ "$RUN_TESTS" == "1" ]]; then
         tests/test_posttrain_run2_integration.py tests/test_posttrain_run2_readiness.py
         tests/test_posttrain_run2_feasibility.py tests/test_rl_facts.py)
     fi
-    if [[ "$RUN" == "1c" ]]; then
+    if [[ "$RUN" == "1c" || "$RUN" == "clean-1b" ]]; then
       # Run 1c's approved specification, its bind and its worker (the final weights, the
       # parent's dev loss, the estimate stop), the approved rows' pin, its replay into the Mac
       # side, and the frozen executed specifications.
       TESTS+=(tests/test_run1c_posttrain.py tests/test_run1c_train_rows.py
         tests/test_run1c_integration.py tests/test_executed_specifications.py)
+    fi
+    if [[ "$RUN" == "clean-1b" ]]; then
+      TESTS+=(tests/test_posttrain_clean_control.py tests/test_clean_1b_handoff.py
+        tests/test_clean_1b_readiness.py)
     fi
   fi
   python3 -m pytest "${TESTS[@]}" -q -p no:cacheprovider 2>&1 | tail -5

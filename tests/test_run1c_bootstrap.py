@@ -143,11 +143,12 @@ def test_run_1c_arms_its_lifetime_and_runs_its_own_tests(tmp_path: Path) -> None
     listed = listed_tests(lines)
     for name in RUN1C_TESTS:
         assert name in listed, name
-    # Every post-training test runs there but run 2's and the Mac's own.
+    # The clean control has its own test list. Run 2's and the Mac's tests stay out.
     expected = {
         f"tests/{path.name}"
         for path in (ROOT / "tests").glob("test_posttrain_*.py")
         if not path.name.startswith("test_posttrain_run2")
+        and path.name != "test_posttrain_clean_control.py"
     }
     assert expected - MAC_ONLY <= set(listed) and not MAC_ONLY & set(listed)
     assert len(set(listed)) == len(listed)
@@ -184,6 +185,24 @@ def test_run_1c_arms_its_lifetime_and_runs_its_own_tests(tmp_path: Path) -> None
     assert measured["status"] == "passed" and measured["mismatched"] == []
     assert measured["expected"] == expected
     assert {key: measured["measured"][key] for key in A40} == A40
+
+
+def test_clean_first_stage_arms_before_pinned_runtime_and_transfer(tmp_path: Path) -> None:
+    paths = posttrain_setup(tmp_path)
+    repo = launch_tree(paths)
+    result = run(paths, run_1c(paths, repo, **{"--run": "clean-1b"}))
+    assert result.returncode == 0, result.stderr
+    lines = calls(paths)
+    timer = lines[index(lines, "pod_self_destruct.py")]
+    assert "--max-lifetime-seconds 3420" in timer
+    launch = index(lines, f"{paths['workspace']}/launch-check.json")
+    runtime = index(lines, f"{paths['workspace']}/runtime-check.json")
+    transfer = index(lines, "tools.posttrain_ops round-trip")
+    assert "--run clean-1b" in lines[transfer]
+    assert index(lines, "pod_self_destruct.py") < launch < runtime < transfer
+    assert "tests/test_posttrain_clean_control.py" in listed_tests(lines)
+    assert "tests/test_clean_1b_handoff.py" in listed_tests(lines)
+    assert "run clean-1b inputs are pinned and verified" in result.stdout
 
 
 def runtime_differs(paths: dict[str, Path], root: Path, **change: Any) -> list[str]:
